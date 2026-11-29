@@ -28,22 +28,24 @@ where
 			let cancellation_id = scheduler_lock.generate_cancellation_id();
 
 			let mut message_cursor = MessageCursor::<Destination::In>::default();
-			let shared_destination_clone = shared_destination.clone();
+			let mut shared_destination_clone = shared_destination.clone();
 			scheduler_lock.schedule_continuous_work(
 				move |_, context| {
-					let events = context
-						.deferred_world
-						.resource::<Messages<Destination::In>>();
-
-					let mut destination = shared_destination_clone.lock();
-					if destination.is_closed() {
+					if shared_destination_clone.is_closed() {
 						return WorkResult::Done;
 					}
 
-					for event in message_cursor.read(events).cloned() {
-						destination.next(event);
+					let Some(events) = context
+						.deferred_world
+						.get_resource::<Messages<Destination::In>>()
+					else {
+						return WorkResult::Pending;
+					};
 
-						if destination.is_closed() {
+					for event in message_cursor.read(events).cloned() {
+						shared_destination_clone.next(event);
+
+						if shared_destination_clone.is_closed() {
 							return WorkResult::Done;
 						}
 					}
