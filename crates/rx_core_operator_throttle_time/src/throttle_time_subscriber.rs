@@ -1,32 +1,171 @@
+use core::marker::PhantomData;
 use std::{
 	sync::{Arc, Mutex},
 	time::Duration,
 };
 
 use rx_core_common::{
-	LockWithPoisonBehavior, RxObserver, Scheduler, SchedulerHandle, SchedulerScheduleWorkExtension,
-	SharedSubscriber, Subscriber, SubscriberState, SubscriptionLike, Teardown, WorkCancellationId,
+	LockWithPoisonBehavior, PhantomInvariant, RxObserver, ScheduledWork, Scheduler,
+	SchedulerHandle, SharedSubscriber, Subscriber, SubscriberState, SubscriptionLike, Teardown,
+	WithWorkContextProvider, WithWorkInputOutput, WorkCancellationId, WorkContextProvider,
 	WorkResult, WorkTick,
 };
 use rx_core_macro_subscriber_derive::RxSubscriber;
 
 use crate::ThrottleTimeOptions;
 
+enum ThrottleWindowState {
+	Idle,
+	Active { deadline: Option<Duration> },
+	Cooldown,
+}
+
 struct ThrottleTimeState<In> {
 	last_value: Option<In>,
 	last_tick_time: Duration,
-	throttle_deadline: Option<Duration>,
+	window: ThrottleWindowState,
 	upstream_state: SubscriberState,
 }
 
 impl<In> ThrottleTimeState<In> {
 	fn clear_throttle(&mut self) {
-		self.throttle_deadline = None;
+		self.window = ThrottleWindowState::Idle;
 		self.last_value = None;
 	}
 
 	fn has_pending_trailing(&self, options: ThrottleTimeOptions) -> bool {
 		options.output_behavior.emits_trailing() && self.last_value.is_some()
+	}
+}
+
+struct ThrottleTimeWork<Destination, S>
+where
+	Destination: 'static + Subscriber,
+	S: 'static + Scheduler,
+{
+	state: Arc<Mutex<ThrottleTimeState<Destination::In>>>,
+	options: ThrottleTimeOptions,
+	destination: SharedSubscriber<Destination>,
+	_scheduler: PhantomInvariant<S>,
+}
+
+impl<Destination, S> WithWorkInputOutput for ThrottleTimeWork<Destination, S>
+where
+	Destination: 'static + Subscriber,
+	S: 'static + Scheduler,
+{
+	type Tick = S::Tick;
+}
+
+impl<Destination, S> WithWorkContextProvider for ThrottleTimeWork<Destination, S>
+where
+	Destination: 'static + Subscriber,
+	S: 'static + Scheduler,
+{
+	type WorkContextProvider = S::WorkContextProvider;
+}
+
+impl<Destination, S> ScheduledWork for ThrottleTimeWork<Destination, S>
+where
+	Destination: 'static + Subscriber,
+	S: 'static + Scheduler + Send + Sync,
+{
+	fn on_scheduled_hook(&mut self, tick_input: Self::Tick) {
+		let now = tick_input.now();
+		let mut state = self.state.lock_ignore_poison();
+		state.last_tick_time = now;
+		if let ThrottleWindowState::Active { deadline: None } = state.window {
+			state.window = ThrottleWindowState::Active {
+				deadline: Some(now.saturating_add(self.options.duration)),
+			};
+		}
+	}
+
+	fn tick(
+		&mut self,
+		tick: Self::Tick,
+		_context: &mut <Self::WorkContextProvider as WorkContextProvider>::Item<'_>,
+	) -> WorkResult {
+		let now = tick.now();
+		let (continue_work, emit_value, should_complete, should_unsubscribe) = {
+			let mut state = self.state.lock_ignore_poison();
+			state.last_tick_time = now;
+
+			match state.window {
+				ThrottleWindowState::Idle => return WorkResult::Done,
+				ThrottleWindowState::Cooldown => {
+					state.window = ThrottleWindowState::Idle;
+					(
+						false,
+						None,
+						state.upstream_state.is_completed(),
+						state.upstream_state.is_closed_but_not_completed(),
+					)
+				}
+				ThrottleWindowState::Active { deadline } => {
+					let deadline = deadline.unwrap_or_else(|| {
+						let anchored = now.saturating_add(self.options.duration);
+						state.window = ThrottleWindowState::Active {
+							deadline: Some(anchored),
+						};
+						anchored
+					});
+
+					if now < deadline {
+						return WorkResult::Pending;
+					}
+
+					let emit_value = if self.options.output_behavior.emits_trailing() {
+						state.last_value.take()
+					} else {
+						state.last_value = None;
+						None
+					};
+
+					let upstream_completed = state.upstream_state.is_completed();
+					let upstream_unsubscribed = state.upstream_state.is_closed_but_not_completed();
+					let continue_for_cooldown =
+						emit_value.is_some() && !upstream_completed && !upstream_unsubscribed;
+
+					state.window = if continue_for_cooldown {
+						ThrottleWindowState::Cooldown
+					} else {
+						ThrottleWindowState::Idle
+					};
+
+					(
+						continue_for_cooldown,
+						emit_value,
+						upstream_completed,
+						upstream_unsubscribed,
+					)
+				}
+			}
+		};
+
+		if let Some(value) = emit_value {
+			self.destination.next(value);
+			if self.destination.is_closed() {
+				self.state.lock_ignore_poison().clear_throttle();
+				return WorkResult::Done;
+			}
+		}
+
+		if should_complete {
+			self.destination.complete();
+			return WorkResult::Done;
+		}
+
+		if should_unsubscribe {
+			self.destination.unsubscribe();
+			return WorkResult::Done;
+		}
+
+		if continue_work {
+			WorkResult::Pending
+		} else {
+			WorkResult::Done
+		}
 	}
 }
 
@@ -71,84 +210,19 @@ where
 			state: Arc::new(Mutex::new(ThrottleTimeState {
 				last_value: None,
 				last_tick_time: Duration::ZERO,
-				throttle_deadline: None,
+				window: ThrottleWindowState::Idle,
 				upstream_state: SubscriberState::default(),
 			})),
 		}
 	}
 
 	fn schedule_throttle_work(&self) {
-		let state = self.state.clone();
-		let options = self.options;
-		let mut destination = self.destination.clone();
-
-		self.scheduler.lock().schedule_continuous_work(
-			move |tick, _context| {
-				let (continue_work, emit_value, should_complete, should_unsubscribe) = {
-					let mut state = state.lock_ignore_poison();
-					state.last_tick_time = tick.now();
-
-					let deadline = state
-						.throttle_deadline
-						.expect("scheduled work always has an active throttle deadline");
-
-					if state.last_tick_time < deadline {
-						return WorkResult::Pending;
-					}
-
-					if deadline < state.last_tick_time {
-						state.throttle_deadline = None;
-
-						(
-							false,
-							None,
-							state.upstream_state.is_completed(),
-							state.upstream_state.is_closed_but_not_completed(),
-						)
-					} else {
-						let emit_value = if options.output_behavior.emits_trailing() {
-							state.last_value.take()
-						} else {
-							state.last_value = None;
-							None
-						};
-
-						let continue_for_cooldown = emit_value.is_some();
-						if !continue_for_cooldown {
-							state.throttle_deadline = None;
-						}
-
-						(
-							continue_for_cooldown,
-							emit_value,
-							state.upstream_state.is_completed(),
-							state.upstream_state.is_closed_but_not_completed(),
-						)
-					}
-				};
-
-				if let Some(value) = emit_value {
-					destination.next(value);
-					if destination.is_closed() {
-						return WorkResult::Done;
-					}
-				}
-
-				if should_complete {
-					destination.complete();
-					return WorkResult::Done;
-				}
-
-				if should_unsubscribe {
-					destination.unsubscribe();
-					return WorkResult::Done;
-				}
-
-				if continue_work {
-					WorkResult::Pending
-				} else {
-					WorkResult::Done
-				}
+		self.scheduler.lock().schedule_work(
+			ThrottleTimeWork::<Destination, S> {
+				state: self.state.clone(),
+				options: self.options,
+				destination: self.destination.clone(),
+				_scheduler: PhantomData,
 			},
 			self.cancellation_id,
 		);
@@ -162,47 +236,85 @@ where
 {
 	#[inline]
 	fn next(&mut self, next: Self::In) {
-		let was_idle = {
+		if self.is_closed() {
+			return;
+		}
+
+		let (should_schedule, leading_value) = {
 			let mut state = self.state.lock_ignore_poison();
-			let was_idle = state.throttle_deadline.is_none();
-			match state.throttle_deadline {
-				None => {
-					// Idle
-					state.throttle_deadline = Some(state.last_tick_time + self.options.duration);
-					if self.options.output_behavior.emits_leading() {
-						self.destination.next(next);
-					} else if self.options.output_behavior.emits_trailing() {
-						state.last_value = Some(next);
+			if state.upstream_state.is_closed() {
+				return;
+			}
+			match state.window {
+				ThrottleWindowState::Idle => {
+					state.window = ThrottleWindowState::Active { deadline: None };
+					let leading_value = if self.options.output_behavior.emits_leading() {
+						Some(next)
+					} else {
+						if self.options.output_behavior.emits_trailing() {
+							state.last_value = Some(next);
+						}
+						None
 					};
+					(true, leading_value)
 				}
-				Some(deadline) if deadline > state.last_tick_time => {
-					// Throttling
+				ThrottleWindowState::Active { .. } => {
 					if self.options.output_behavior.emits_trailing() {
 						state.last_value = Some(next);
 					}
+					(false, None)
 				}
-				Some(_) => {
-					// Throttle over, start new window
-					state.throttle_deadline = Some(state.last_tick_time + self.options.duration);
-					debug_assert!(
-						self.options.output_behavior.emits_trailing(),
-						"cooldown can only occur when trailing is enabled"
-					);
-					state.last_value = Some(next);
+				ThrottleWindowState::Cooldown => {
+					state.window = ThrottleWindowState::Active {
+						deadline: Some(state.last_tick_time.saturating_add(self.options.duration)),
+					};
+					if self.options.output_behavior.emits_trailing() {
+						state.last_value = Some(next);
+					}
+					(false, None)
 				}
-			};
-			was_idle
+			}
 		};
 
-		if was_idle {
+		if should_schedule {
 			self.schedule_throttle_work();
+			let should_cancel = {
+				let mut state = self.state.lock_ignore_poison();
+				if self.destination.is_closed() {
+					state.clear_throttle();
+					true
+				} else {
+					state.upstream_state.is_errored()
+						|| (matches!(state.window, ThrottleWindowState::Idle)
+							&& state.upstream_state.is_closed())
+				}
+			};
+			if should_cancel {
+				self.scheduler.lock().cancel(self.cancellation_id);
+				return;
+			}
+		}
+
+		if let Some(leading_value) = leading_value {
+			self.destination.next(leading_value);
+			if self.destination.is_closed() {
+				self.state.lock_ignore_poison().clear_throttle();
+				self.scheduler.lock().cancel(self.cancellation_id);
+			}
 		}
 	}
 
 	#[inline]
 	fn error(&mut self, error: Self::InError) {
+		if self.is_closed() {
+			return;
+		}
+
 		{
 			let mut state = self.state.lock_ignore_poison();
+			if state.upstream_state.is_closed() {
+				return;
+			}
 			state.upstream_state.error();
 			state.clear_throttle();
 		}
@@ -212,11 +324,20 @@ where
 
 	#[inline]
 	fn complete(&mut self) {
+		if self.is_closed() {
+			return;
+		}
+
 		let should_complete_immediately = {
 			let mut state = self.state.lock_ignore_poison();
+			if state.upstream_state.is_closed() {
+				return;
+			}
 			state.upstream_state.complete();
 
-			if state.throttle_deadline.is_none() || !state.has_pending_trailing(self.options) {
+			if matches!(state.window, ThrottleWindowState::Idle)
+				|| !state.has_pending_trailing(self.options)
+			{
 				state.clear_throttle();
 				true
 			} else {
@@ -252,9 +373,14 @@ where
 
 		let should_unsubscribe_immediately = {
 			let mut state = self.state.lock_ignore_poison();
+			if state.upstream_state.is_closed() {
+				return;
+			}
 			state.upstream_state.unsubscribe();
 
-			if state.throttle_deadline.is_none() || !state.has_pending_trailing(self.options) {
+			if matches!(state.window, ThrottleWindowState::Idle)
+				|| !state.has_pending_trailing(self.options)
+			{
 				state.clear_throttle();
 				true
 			} else {
