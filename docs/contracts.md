@@ -6,13 +6,10 @@ ensure correct operation.
 This isn't a guide on how to create your own observables and operators, but
 additional rules to check, **after** you had made one.
 
-> To learn the basics of how to write your own observables and operators, see
-> [Writing Observables](./41_writing_observables.md) and
-> [Writing Operators](./42_writing_operators.md).
->
-> To learn how to write them in the same fashion as `rx_core` and `rx_bevy`
-> does, with separate crates for every observable/operator and an aggregator
-> crate, see [`contributing.md`](https://github.com/AlexAegis/rx_bevy/?tab=contributing-ov-file).
+> To learn how to write observables and operators in the same fashion as
+> `rx_core` and `rx_bevy` does, with separate crates for every
+> observable/operator and an aggregator crate, see
+> [`contributing.md`](https://github.com/AlexAegis/rx_bevy/?tab=contributing-ov-file).
 
 Every observable and operator must uphold these invariants to ensure the
 expected runtime behavior. If they aren't met, it should be treated as a bug!
@@ -226,7 +223,7 @@ immediate.
 > But combination observables have to deduce their own completion based on the
 > Observables they combine:
 >
-> - `CombineLatestObservable` when already [primed](./02_concepts.md#primed),
+> - `CombineLatestObservable` when already [primed](./concepts.md#primed),
 >   completes only when **all** of its inner observables have finished emitting
 >   values! Before it's primed, it completes when _any_ of its inner
 >   observables complete or unsubscribe, as priming then becomes impossible.
@@ -318,7 +315,7 @@ fn next(&mut self, next: Self::In) {
 ```rs
 fn next(&mut self, next: Self::In) { // Wouldn't even be called if it's closed!
     self.destination.next(next.clone());
-    if self.is_closed() { // The first next could cause downstream to close!
+    if !self.is_closed() { // The first next could cause downstream to close!
         self.destination.next(next);
     }
 }

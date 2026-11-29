@@ -34,7 +34,7 @@ let mut _subscription = upstream_subject
     })
     .merge_all(usize::MAX, Never::map_into())
     .finalize(|| println!("finalize: downstream"))
-    .subscribe(PrintObserver::new("merge_map"));
+    .subscribe(PrintObserver::new("merge_all"));
 
 upstream_subject.next(Either::Left);
 inner_left_subject.next(1);
@@ -57,16 +57,16 @@ Output:
 
 ```txt
 emit (source): Left
-merge_map - next: 1
-merge_map - next: 3
+merge_all - next: 1
+merge_all - next: 3
 emit (source): Right
-merge_map - next: 5
-merge_map - next: 6
-merge_map - next: 7
-merge_map - next: 8
-merge_map - next: 10
-merge_map - completed
+merge_all - next: 5
+merge_all - next: 6
+merge_all - next: 7
+merge_all - next: 8
+merge_all - next: 10
+merge_all - completed
 finalize: downstream
 finalize: upstream
-merge_map - unsubscribed
+merge_all - unsubscribed
 ```

@@ -30,7 +30,7 @@ implementation necessary to integrate with `bevy_ecs`.
 ## Book Contents
 
 To learn the core concepts used throughout this project like what an Observable
-is, take a look at the [Concepts](./02_concepts.md) page.
+is, take a look at the [Concepts](./concepts.md) page.
 
 ### Observables, Operators and Subjects
 
@@ -44,7 +44,7 @@ applies here too.
 ### rx_bevy specifics
 
 Once you know the core concepts and what each component offers, learn how to
-use them within Bevy at the [Usage Within Bevy](./04_usage_within_bevy.md) page.
+use them within Bevy at the [Usage Within Bevy](./rx_in_bevy.md) page.
 
 ## Examples
 
@@ -57,49 +57,64 @@ KeyCode observed. The scan operator ignores the interval's emissions (they
 restart on every new KeyCode) and counts the number of emissions. The result is
 a counter whose speed changes based on the key pressed.
 
-Try this example in the observable gallery! Press `L` to subscribe/unsubscribe!
+Try this example in the gallery! Press `L` to subscribe/unsubscribe!
 
 ```sh
-cargo run --example observable_gallery --features example
+cargo run -p rx_bevy --example gallery --features example
 ```
 
 ```rs
-let interval_observable = commands
-    .spawn((
-        Name::new("IntervalObservable"),
-        KeyboardObservable::default()
-            .filter(|key_code| {
-                matches!(
-                    key_code,
-                    KeyCode::Digit1 | KeyCode::Digit2 | KeyCode::Digit3 | KeyCode::Digit4
-                )
-            })
-            .switch_map(|key_code| {
-                let duration = match key_code {
-                    KeyCode::Digit1 => Duration::from_millis(5),
-                    KeyCode::Digit2 => Duration::from_millis(100),
-                    KeyCode::Digit3 => Duration::from_millis(500),
-                    KeyCode::Digit4 => Duration::from_millis(2000),
-                    _ => unreachable!(),
-                };
-                IntervalObservable::new(IntervalObservableOptions {
-                    duration,
-                    start_on_subscribe: false,
-                    max_emissions_per_tick: 4,
+fn setup(
+    mut commands: Commands,
+    rx_schedule_update_virtual: RxSchedule<Update, Virtual>,
+) {
+    let schedule_update_virtual = rx_schedule_update_virtual.handle();
+    let interval_observable = commands
+        .spawn((
+            Name::new("IntervalObservable"),
+            KeyboardObservable::new(default(), rx_schedule_update_virtual.handle())
+                .filter(|key_code, _| {
+                    matches!(
+                        key_code,
+                        KeyCode::Digit1 | KeyCode::Digit2 | KeyCode::Digit3 | KeyCode::Digit4
+                    )
                 })
-            })
-            .scan(|acc, _next| acc + 1, 0 as usize)
-            .into_component(),
-    ))
-    .id();
+                .switch_map(
+                    move |key_code| {
+                        let duration = match key_code {
+                            KeyCode::Digit1 => Duration::from_millis(5),
+                            KeyCode::Digit2 => Duration::from_millis(100),
+                            KeyCode::Digit3 => Duration::from_millis(500),
+                            KeyCode::Digit4 => Duration::from_millis(2000),
+                            _ => unreachable!(),
+                        };
+                        IntervalObservable::new(
+                            IntervalObservableOptions {
+                                duration,
+                                start_on_subscribe: false,
+                                max_emissions_per_tick: 4,
+                            },
+                            schedule_update_virtual.clone(),
+                        )
+                    },
+                    Never::map_into(),
+                )
+                .scan(|acc, _next| acc + 1, 0_usize)
+                .into_component(),
+        ))
+        .id();
 
-let example_observer = commands
-    .spawn(Name::new("ExampleObserver"))
-    .observe(print_next_observer::<usize>)
-    .id();
+    let example_observer = commands
+        .spawn(Name::new("ExampleObserver"))
+        .observe(|signal: On<RxSignal<usize>>| println!("{:?}", signal.signal()))
+        .id();
 
-let subscription_entity = commands.subscribe::<usize, (), Update>(
-    interval_observable,
-    example_observer,
-);
+    let _subscription_entity = commands.subscribe(
+        interval_observable,
+        EntityDestination::<usize, Never>::new(
+            example_observer,
+            rx_schedule_update_virtual.handle(),
+        ),
+    );
+}
 ```

@@ -47,7 +47,7 @@ fn main() {
         .observe_on(scheduler)
         .subscribe(PrintObserver::new("observe_on_operator"));
 
-    executor.tick(Duration::from_millis(1));
+    executor.tick(Duration::from_millis(0));
 }
 ```
 

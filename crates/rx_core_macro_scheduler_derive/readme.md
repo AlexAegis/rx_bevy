@@ -13,7 +13,7 @@ Helper macro to implement a few traits required for a scheduler.
 
 ## Traits Implemented
 
-- `WorkContextProvider`: Using the type provided with `#[rx_context]`
+- `WithWorkContextProvider`: Using the type provided with `#[rx_context]`
 - `WithWorkInputOutput`: Using the type provided with `#[rx_tick]`
 
 ## Attributes

@@ -106,8 +106,8 @@ actual subscriptions can be created.
 
 > Some observables emit their values immediately and they only return an
 > already closed "inert" subscription. For them, technically speaking, it was
-> the observer that emitted those signals. For example the
-> [`of`](https://github.com/AlexAegis/rx_bevy/blob/master/crates/rx_core_observable_just/src/of_observable.rs)
+> the observable that emitted those signals. For example the
+> [`just`](https://github.com/AlexAegis/rx_bevy/blob/master/crates/rx_core_observable_just/src/just_observable.rs)
 > and the
 > [`iterator`](https://github.com/AlexAegis/rx_bevy/blob/master/crates/rx_core_observable_iterator/src/iterator_observable.rs)
 > observables both complete immediately on subscription.
@@ -356,7 +356,7 @@ mappers would need to do an inner map:
 
 ```rs
 fallible_observable
-    .map(|i_result| i_result.map(|i| * 2))
+    .map(|i_result| i_result.map(|i| i * 2))
     .subscribe(...);
 ```
 
@@ -365,11 +365,11 @@ fallible_observable
 > operator to combine all upstream `next` and `error` signals into only `next`
 > signals downstream, changing the downstream error type to `Never`.
 >
-> And using the [`lift_error`](https://github.com/AlexAegis/rx_bevy/blob/master/crates/rx_core_operator_lift_result/src/lift_result_operator.rs)
+> And using the [`lift_result`](https://github.com/AlexAegis/rx_bevy/blob/master/crates/rx_core_operator_lift_result/src/lift_result_operator.rs)
 > operator, you can unpack upstream `Result` values into downstream `next` and
-> `error` signals. (In this case, you actually have 2 separate error types,
-> the upstream `error` signal, and the upstream `next` results error type.
-> This is why you need to supply an error mapping function into this operator.)
+> `error` signals. It takes no arguments and requires the upstream error
+> channel to be `Never` so the lifted `Result::Err` type becomes the
+> downstream error channel.
 
 ### Other Operators
 
@@ -510,9 +510,11 @@ This makes the BehaviorSubject ideal to be used as a reactive storage.
 A value that can change over time where subscribers are always reacting to the
 latest value without having to wait for it!
 
-BehaviorSubjects continue to replay even after unsubscribed, but they can't
-receive new values and the new subscription will be immediately unsubscribed.
-They do not replay however when they errored!
+BehaviorSubjects continue to replay their stored value after completion or
+unsubscription, immediately completing or unsubscribing the new subscription.
+Closing stops delivery to subscribers, not storage: calling `next` after
+closing still replaces the stored value without delivering it. After an error,
+new subscribers receive only the error and do not replay the stored value.
 
 > Not every type of value can have a sensible default, or even if they do,
 > sometimes it doesn't make sense to use it in the context! In that case, use a
@@ -764,8 +766,8 @@ can be "invoked" which means executing it as soon as the executor can.
 
 ### Scheduler Context
 
-Executors define a context, passed in as a mutable reference to the
-whenever they are executed.
+Executors define a context, passed in as a mutable reference to scheduled work
+whenever it is executed.
 
 > For example: Interacting with the Bevy ECS world.
 
@@ -810,7 +812,7 @@ let _subscription = interval_observable.subscribe(PrintObserver::new("interval_o
 
 mock_executor.tick(Duration::from_millis(600));
 mock_executor.tick(Duration::from_millis(401));
-mock_executor.tick(Duration::from_millis(16200)); // lag spike! would result in 16 emissions, but the limit is 2!
+mock_executor.tick(Duration::from_millis(16200)); // lag spike! would result in 16 emissions, but the limit is 3!
 mock_executor.tick(Duration::from_millis(1200));
 mock_executor.tick(Duration::from_millis(2200));
 ```

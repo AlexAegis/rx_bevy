@@ -5,7 +5,7 @@
 [![codecov](https://codecov.io/github/AlexAegis/rx_bevy/graph/badge.svg?token=hUtTGQaWMn&component=rx_bevy_observable_resource)](https://app.codecov.io/github/AlexAegis/rx_bevy?components%5B0%5D=rx_bevy_observable_resource)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/AlexAegis/rx_bevy?tab=MIT-1-ov-file)
 
-The `ResourceObservable` call a "reader" function on an observable every
+The `ResourceObservable` calls a "reader" function on a resource every
 time it is added or mutated, emitting the result to subscribers.
 
 ## See Also

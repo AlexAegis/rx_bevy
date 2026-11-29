@@ -11,7 +11,7 @@ use crate::{ResourceSubscription, observable::ResourceObservableOptions};
 
 /// # [ResourceObservable]
 ///
-/// The `ResourceObservable` call a "reader" function on an observable every
+/// The `ResourceObservable` calls a "reader" function on a resource every
 /// time it is added or mutated, emitting the result to subscribers.
 ///
 /// ## Options

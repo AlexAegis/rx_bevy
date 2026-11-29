@@ -15,7 +15,7 @@ use syn::{DeriveInput, parse_macro_input};
 ///
 /// ## Traits Implemented
 ///
-/// - `WorkContextProvider`: Using the type provided with `#[rx_context]`
+/// - `WithWorkContextProvider`: Using the type provided with `#[rx_context]`
 /// - `WithWorkInputOutput`: Using the type provided with `#[rx_tick]`
 ///
 /// ## Attributes

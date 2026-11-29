@@ -7,7 +7,7 @@
 
 > [Book Page](https://alexaegis.github.io/rx_bevy/operator/share.html) -
 > [Operator Source](https://github.com/AlexAegis/rx_bevy/blob/master/crates/rx_core_operator_share/src/share_operator.rs) -
-> [Subscriber Source](https://github.com/AlexAegis/rx_bevy/blob/master/crates/rx_core_operator_share/src/share_subscriber.rs)
+> [Observable Source](https://github.com/AlexAegis/rx_bevy/blob/master/crates/rx_core_operator_share/src/share_observable.rs)
 
 Multicast a source through a connector so downstream subscribers share one upstream subscription.
 
@@ -15,7 +15,7 @@ Multicast a source through a connector so downstream subscribers share one upstr
 
 - [ConnectableObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_connectable) -
   Maintains an internal connector subject, that can subscribe to a source
-  observable only when the `connect` function is called on it. Subscribers of
+  observable only when the `connect` function is called on it. Subscribers
   will subscribe to this internal connector.
 
 ## Example

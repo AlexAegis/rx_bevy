@@ -27,7 +27,8 @@ Git hooks are written as shell scripts and won't be enabled on Windows.
 - `cargo make build` to build all crates
 - `cargo make test` to test all crates
 - `cargo make format` to format all crates
-- `cargo make lint` to lint all crates using `clippy` and `rustfmt`
+- `cargo make lint` to lint all crates using `format`, `clippy`, `doc-lint`,
+  `machete` and `xtask-lint`
 - `cargo make book-build` to build the documentation book
 
 ## About Conventional Commits
@@ -83,9 +84,8 @@ held.
 
 ### rx_bevy
 
-`rx_bevy` implements a context to integrate `rx_core` with Bevy. It also
-contains its own observables and operators that **are** dependent on the
-bevy context.
+`rx_bevy` re-exports `rx_core` and integrates it with Bevy through `RxPlugin`,
+`RxSchedulerPlugin`, Bevy-specific observables and Bevy destinations.
 
 ### Crate naming
 
@@ -236,7 +236,7 @@ integrated into `rx_bevy`, into the documentation, and the coverage reports:
 
    ```toml
    # Observables
-   rx_bevy_observable_foo = { path = "crates/rx_bevy_observable_foo" }
+   rx_bevy_observable_foo = { version = "0.5.1", path = "crates/rx_bevy_observable_foo" }
    ```
 
    > Note that `rx_core` and `rx_bevy` crates are grouped separately!
@@ -246,7 +246,7 @@ integrated into `rx_bevy`, into the documentation, and the coverage reports:
 
    ```toml
    # Observables
-   rx_bevy_observable_foo = { version = "0.1.0", path = "../rx_bevy_observable_foo", optional = true }
+   rx_bevy_observable_foo = { workspace = true, optional = true }
    ```
 
 3. Create a new feature for the observable.
@@ -312,7 +312,7 @@ integrated into `rx_bevy`, into the documentation, and the coverage reports:
 8. Include the new page in [`SUMMARY.md`](./docs/SUMMARY.md)
 
    ```md
-   - [Operators (Bevy)](observable_bevy.md)
+   - [Observables (Bevy)](observables_bevy.md)
      - [foo](observable_bevy/foo.md)
    ```
 
@@ -327,7 +327,20 @@ integrated into `rx_bevy`, into the documentation, and the coverage reports:
            - crates/rx_bevy_observable_foo/**
    ```
 
-10. If you haven't already, update the crates `readme.md` header.
+10. Add the crate to the release-plz configuration in
+    [`release-plz.toml`](./release-plz.toml)
+
+    ```toml
+    [[package]]
+    name = "rx_bevy_observable_foo"
+    git_tag_name = "v{{ version }}"
+    version_group = "rx_bevy"
+    ```
+
+    > For `rx_core_*` crates, use `git_tag_name = "core-v{{ version }}"` and
+    > `version_group = "rx_core"`.
+
+11. If you haven't already, update the crate's `readme.md` header.
 
     ```md
     # [observable_foo](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_bevy_observable_foo)
@@ -335,7 +348,12 @@ integrated into `rx_bevy`, into the documentation, and the coverage reports:
     [![crates.io](https://img.shields.io/crates/v/rx_bevy_observable_foo.svg)](https://crates.io/crates/rx_bevy_observable_foo)
     [![ci](https://github.com/AlexAegis/rx_bevy/actions/workflows/ci.yml/badge.svg)](https://github.com/AlexAegis/rx_bevy/actions/workflows/ci.yml)
     [![codecov](https://codecov.io/github/AlexAegis/rx_bevy/graph/badge.svg?token=hUtTGQaWMn&component=rx_bevy_observable_foo)](https://app.codecov.io/github/AlexAegis/rx_bevy?components%5B0%5D=rx_bevy_observable_foo)
+    [![license](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/AlexAegis/rx_bevy?tab=MIT-1-ov-file)
     ```
+
+12. Add the one-line short description to root [`readme.md`](./readme.md) (and
+    [`crates/rx_core/readme.md`](./crates/rx_core/readme.md) for `rx_core`
+    crates). Update `See Also` sections of category siblings in both directions.
 
 #### Verify Observable Integration
 
@@ -359,7 +377,7 @@ The example should be simple, and focus on the main purpose of the observable.
 At least one integration test file should be provided for each observable in
 the observable's respective aggregator crate.
 
-For example: `crates/rx_core/tests/observable_foo_test.rs`
+For example: `crates/rx_core/tests/foo_observable_test.rs`
 
 > Check out [Writing Tests](https://alexaegis.github.io/rx_bevy/writing_tests.html)
 > to learn how to write comprehensive integration tests.
@@ -447,7 +465,7 @@ integrated into `rx_core`, into the documentation, and the coverage reports:
 
    ```toml
    # Operators
-   rx_core_operator_foo = { path = "crates/rx_core_operator_foo" }
+   rx_core_operator_foo = { version = "0.3.0", path = "crates/rx_core_operator_foo" }
    ```
 
    > Note that `rx_core` and `rx_bevy` crates are grouped separately!
@@ -457,7 +475,7 @@ integrated into `rx_core`, into the documentation, and the coverage reports:
 
    ```toml
    # Operators
-   rx_core_operator_foo = { version = "0.1.0", path = "../rx_core_operator_foo", optional = true }
+   rx_core_operator_foo = { workspace = true, optional = true }
    ```
 
 3. Create a new feature for the operator.
@@ -529,7 +547,7 @@ integrated into `rx_core`, into the documentation, and the coverage reports:
       ```
 
 7. Add a documentation file that just includes the readme file of the crate at
-   `docs/12_operators_core/foo.md`
+   `docs/operator/foo.md`
 
    ```md
    <!-- markdownlint-disable -->
@@ -540,8 +558,8 @@ integrated into `rx_core`, into the documentation, and the coverage reports:
 8. Include the new page in [`SUMMARY.md`](./docs/SUMMARY.md)
 
    ```md
-   - [Operators (Core)](12_operators_core.md)
-     - [foo](12_operators_core/foo.md)
+   - [Operators](operators.md)
+     - [foo](operator/foo.md)
    ```
 
 9. Create a new Codecov component in [`codecov.yml`](./codecov.yml) to track
@@ -565,7 +583,7 @@ integrated into `rx_core`, into the documentation, and the coverage reports:
     version_group = "rx_core"
     ```
 
-11. If you haven't already, update the crates `readme.md` header.
+11. If you haven't already, update the crate's `readme.md` header.
 
     ```md
     # [operator_foo](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_operator_foo)
@@ -573,7 +591,12 @@ integrated into `rx_core`, into the documentation, and the coverage reports:
     [![crates.io](https://img.shields.io/crates/v/rx_core_operator_foo.svg)](https://crates.io/crates/rx_core_operator_foo)
     [![ci](https://github.com/AlexAegis/rx_bevy/actions/workflows/ci.yml/badge.svg)](https://github.com/AlexAegis/rx_bevy/actions/workflows/ci.yml)
     [![codecov](https://codecov.io/github/AlexAegis/rx_bevy/graph/badge.svg?token=hUtTGQaWMn&component=rx_core_operator_foo)](https://app.codecov.io/github/AlexAegis/rx_bevy?components%5B0%5D=rx_core_operator_foo)
+    [![license](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/AlexAegis/rx_bevy?tab=MIT-1-ov-file)
     ```
+
+12. Add the one-line short description to root [`readme.md`](./readme.md) and
+    [`crates/rx_core/readme.md`](./crates/rx_core/readme.md). Update `See Also`
+    sections of category siblings in both directions.
 
 #### Verify Operator Integration
 
@@ -597,7 +620,7 @@ The example should be simple, and focus on the main purpose of the operator.
 At least one integration test file should be provided for each operator in the
 operators respective aggregator crate.
 
-For example: `crates/rx_core/tests/operator_foo_test.rs`
+For example: `crates/rx_core/tests/foo_operator_test.rs`
 
 > Check out [Writing Tests](https://alexaegis.github.io/rx_bevy/writing_tests.html)
 > to learn how to write comprehensive integration tests.
@@ -621,13 +644,13 @@ doc comments to be viewed from the editor. Since the documentation book is
 mainly just a collection of the readme files of the individual crates, that's a
 given, but between that and doc comments, it must be manually synced.
 
-The primary place for the documentation is where the user can first see it
-during usage.
-
-For Observables this is the observable's struct. And for Operators this is
-the pipe extension function.
-
-The short description must be synced with the `description` field of the crate.
+- **Long description**: the crate's own `readme.md` is the primary home. Mirror
+  changes into the struct doc comment, the `pipe` extension function and the
+  `compose` extension function where one exists.
+- **Short description** (one-liner): the root `readme.md` entry is the primary
+  home. Mirror changes into `crates/rx_core/readme.md` (for `rx_core` crates),
+  `See Also` entries in sibling crates and the crate's `Cargo.toml`
+  `description` field.
 
 ### Trusted Publishing
 
@@ -638,7 +661,7 @@ The short description must be synced with the `description` field of the crate.
 Once the first version of a crate has been released, add the release workflow
 as a trusted publisher for the newly published crate at crates.io:
 
-[https://crates.io/crates/CRATE_NAME/settings/new-trusted-publisher](https://crates.io/crates/rx_core/settings/new-trusted-publisher)
+`https://crates.io/crates/<CRATE_NAME>/settings/new-trusted-publisher`
 
 > - Workflow filename: `release_plz.yml`
 > - Environment name: `crates-io`

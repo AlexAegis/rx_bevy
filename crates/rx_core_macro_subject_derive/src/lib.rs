@@ -23,7 +23,7 @@ fn primary_category_subject() -> Type {
 /// ## Traits you still have to implement to get a subject
 ///
 /// - `Observable`
-/// - `Observer` (unless using `#[rx_delegate_observer_to_destination]`)
+/// - `RxObserver` (unless using `#[rx_delegate_observer_to_destination]`)
 /// - `SubscriptionLike` (unless using
 ///   `#[rx_delegate_subscription_like_to_destination]`)
 ///
@@ -73,7 +73,7 @@ fn primary_category_subject() -> Type {
 ///   the trivial implementation of `SubscriptionLike` where the traits methods
 ///   are just simply called on the field marked as `#[destination]`.
 /// - `#[rx_delegate_observer_to_destination]` (optional): Opts into
-///   the trivial implementation of `Observer` where the traits methods
+///   the trivial implementation of `RxObserver` where the traits methods
 ///   are just simply called on the field marked as `#[destination]`.
 #[proc_macro_derive(
 	RxSubject,

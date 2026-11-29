@@ -5,9 +5,9 @@ use rx_core_macro_operator_derive::RxOperator;
 use crate::LiftResultSubscriber;
 
 /// The [LiftResultOperator] unwraps a Result and passes its Ok(T) variant, and
-/// errors its Err(E) variant downstream. It also requires a mapping function
-/// to normalize the upstream error to the new downstream error type, defined
-/// by the results Err variant.
+/// errors its Err(E) variant downstream. It takes no arguments and requires
+/// the upstream error channel to be `Never` so the lifted `Result::Err` type
+/// becomes the downstream error channel.
 ///
 /// The reason it's not called an "UnwrapResultOperator" is that would imply
 /// it can panic; that is only true if the error isn't caught downstream.

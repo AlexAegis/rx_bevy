@@ -9,17 +9,21 @@ Helper macro to implement a few traits required for an executor.
 
 ## Traits Implemented
 
-- `WorkContextProvider`: Using the type provided with `#[rx_context]`
+- `WithWorkContextProvider`: Using the type provided with `#[rx_context]`
 - `WithWorkInputOutput`: Using the type provided with `#[rx_tick]`
+- `WorkExecutor`: Using the scheduler type provided with `#[rx_scheduler]`
+  and the field marked with `#[scheduler_handle]`
 
 ## Attributes
 
 > All attributes are prefixed with `rx_` for easy auto-complete access.
 
 - `#[rx_context]`: The context type that is passed to the work when polled.
-- `#[rx_tick]`: The tick type of work this scheduler can accept
+- `#[rx_tick]`: The tick type of work this executor can accept
 - `#[rx_scheduler]`: The scheduler this executor exposes, must match the
   context and work input/output types as this executor does
+- `#[scheduler_handle]`: Marks the field holding the scheduler handle
+  returned by `WorkExecutor::get_scheduler_handle`
 
 ## See Also
 

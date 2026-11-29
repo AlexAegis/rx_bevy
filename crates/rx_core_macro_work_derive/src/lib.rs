@@ -15,7 +15,7 @@ use syn::{DeriveInput, parse_macro_input};
 ///
 /// ## Traits Implemented
 ///
-/// - `WorkContextProvider`: Using the type provided with `#[rx_context]`
+/// - `WithWorkContextProvider`: Using the type provided with `#[rx_context]`
 /// - `WithWorkInputOutput`: Using the type provided with `#[rx_tick]`
 ///
 /// ## Attributes
@@ -23,7 +23,7 @@ use syn::{DeriveInput, parse_macro_input};
 /// > All attributes are prefixed with `rx_` for easy auto-complete access.
 ///
 /// - `#[rx_context]`: The context type that is passed to the work when polled.
-/// - `#[rx_tick]`: The tick type of work this scheduler can accept
+/// - `#[rx_tick]`: The tick type this work accepts
 #[proc_macro_derive(RxWork, attributes(rx_context, rx_tick))]
 pub fn scheduler_work_derive(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 	let derive_input = parse_macro_input!(input as DeriveInput);

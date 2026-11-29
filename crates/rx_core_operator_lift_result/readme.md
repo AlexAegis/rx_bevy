@@ -37,8 +37,6 @@ fn main() {
         Result::<i32, String>::Err("Larger than 3!".to_string())
       }
     })
-    // We're lifting the result error from the "next" channel, but we still have to deal with
-    // upstream errors if they exist, this `unreachable!` is just here to ignore them.
     .lift_result()
     .subscribe(PrintObserver::new("lift_result_operator"));
 }

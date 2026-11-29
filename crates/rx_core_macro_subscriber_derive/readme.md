@@ -9,7 +9,7 @@ Helper macro to implement a few traits required for a subscriber.
 
 ## Traits you still have to implement to get a subscriber
 
-- `Observer` (unless using `#[rx_delegate_observer_to_destination]`)
+- `RxObserver` (unless using `#[rx_delegate_observer_to_destination]`)
 - `SubscriptionLike` (unless using
   `#[rx_delegate_subscription_like_to_destination]`)
 - `TeardownCollection` (unless using `#[rx_delegate_teardown_collection]`)
@@ -17,7 +17,7 @@ Helper macro to implement a few traits required for a subscriber.
 ## Traits Implemented
 
 - `WithPrimaryCategory`: Sets the associated type to
-  `PrimaryCategorySubscription`
+  `PrimaryCategorySubscriber`
 - `ObserverInput`: Sets the associated type `In` to the value of the
   `#[rx_in(...)]` attribute, or to `Never` (`Infallible`) if missing. Also
   sets the associated `InError` type to the value of the
@@ -57,7 +57,7 @@ Helper macro to implement a few traits required for a subscriber.
   methods are called on the field marked as `#[destination]`. When a
   separate `#[teardown]` field exists, `unsubscribe` unsubscribes it first.
 - `#[rx_delegate_observer_to_destination]` (optional): Opts into
-  the trivial implementation of `Observer` where the trait's methods
+  the trivial implementation of `RxObserver` where the trait's methods
   are called on the field marked as `#[destination]`.
 - `#[rx_skip_unsubscribe_on_drop_impl]`: Skips the default
   unsubscribe-on-drop implementation. Only use when the subscription

@@ -23,7 +23,7 @@ fn main() {
 		})
 		.merge_all(usize::MAX, Never::map_into())
 		.finalize(|| println!("finalize: downstream"))
-		.subscribe(PrintObserver::new("merge_map"));
+		.subscribe(PrintObserver::new("merge_all"));
 
 	upstream_subject.next(Either::Left);
 	inner_left_subject.next(1);

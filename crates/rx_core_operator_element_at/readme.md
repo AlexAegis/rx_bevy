@@ -9,7 +9,7 @@ Emit the value at the given index then complete.
 
 If the element at the specified index does not exist, because it had
 completed before reaching that index, the operator will either error
-with [ElementAtOperatorError::IndexOutOfRange] or emit a default value
+with `ElementAtOperatorError::IndexOutOfRange` or emit a default value
 if one was provided.
 
 ## See Also
