@@ -3,8 +3,10 @@ use bevy_ecs::{
 	schedule::ScheduleLabel,
 	world::{DeferredWorld, Mut, World},
 };
+use bevy_log::warn;
 use bevy_time::Time;
 use derive_where::derive_where;
+use disqualified::ShortName;
 use rx_core_common::PhantomInvariant;
 use rx_core_scheduler_ticking::Tick;
 
@@ -66,6 +68,7 @@ where
 	C: Clock,
 {
 	fn build(&self, app: &mut App) {
+		app.init_resource::<Time<C>>();
 		app.init_resource::<RxBevyExecutor<S, C>>();
 
 		app.add_systems(S::default(), rx_executor::<S, C>);
@@ -86,9 +89,16 @@ where
 	S: ScheduleLabel,
 	C: Clock,
 {
-	let tick = Tick::new(world.resource::<Time<C>>().elapsed());
+	let Some(time) = world.get_resource::<Time<C>>() else {
+		warn!(
+			"Time<{}> resource is missing; skipping rx_executor tick",
+			ShortName::of::<C>(),
+		);
+		return;
+	};
+	let tick = Tick::new(time.elapsed());
 
-	world.resource_scope(|world, mut executor: Mut<RxBevyExecutor<S, C>>| {
+	world.try_resource_scope(|world, mut executor: Mut<RxBevyExecutor<S, C>>| {
 		let deferred_world = DeferredWorld::from(world);
 		let mut context = deferred_world.into();
 		executor.tick_to(tick, &mut context);
