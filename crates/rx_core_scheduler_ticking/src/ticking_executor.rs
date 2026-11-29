@@ -121,9 +121,7 @@ where
 		// causes an infinitely scheduling recursive work, it should be loud.
 		for i in 0..=self.max_single_tick_recursion_depth {
 			let had_actions = self.drain_scheduler_queue(tick);
-
 			let no_work_ticked = self.tick_scheduled(tick, context);
-
 			self.execute_invoked(tick, context);
 
 			if no_work_ticked && !had_actions {
@@ -153,35 +151,45 @@ where
 	}
 
 	fn drain_scheduler_queue(&mut self, tick: Tick) -> bool {
-		let mut scheduler = self.scheduler.lock();
-		let had_actions = scheduler.has_actions();
-		scheduler.update_tick(tick);
+		let mut had_actions = false;
 
-		for action in scheduler.drain_actions() {
-			match action {
-				ScheduledWorkAction::<Tick, C>::Activate((cancellation_id, work)) => {
-					let work_id = self.work_id_generator.get_next();
-					self.active_work.insert(work_id, (cancellation_id, work));
-					self.cancellation_map
-						.entry(cancellation_id)
-						.or_default()
-						.push(work_id);
-				}
-				ScheduledWorkAction::AddInvoked((invoke_id, work)) => {
-					self.invocable_work.insert(invoke_id, work);
-				}
-				ScheduledWorkAction::Invoke(invoke_id) => {
-					self.invoked.push(invoke_id);
-				}
-				ScheduledWorkAction::CancelInvoked(cancelled_invocation_id) => {
-					self.invocable_work.remove(&cancelled_invocation_id);
-					self.invoked
-						.retain(|invoked_id| invoked_id != &cancelled_invocation_id);
-				}
-				ScheduledWorkAction::Cancel(cancelled_id) => {
-					if let Some(work_ids) = self.cancellation_map.remove(&cancelled_id) {
-						for work_id in work_ids {
-							self.active_work.shift_remove(&work_id);
+		for _ in 0..=self.max_single_tick_recursion_depth {
+			let actions: Vec<_> = {
+				let mut scheduler = self.scheduler.lock();
+				scheduler.update_tick(tick);
+				scheduler.drain_actions().collect()
+			};
+
+			if actions.is_empty() {
+				break;
+			}
+			had_actions = true;
+			for action in actions {
+				match action {
+					ScheduledWorkAction::<Tick, C>::Activate((cancellation_id, work)) => {
+						let work_id = self.work_id_generator.get_next();
+						self.active_work.insert(work_id, (cancellation_id, work));
+						self.cancellation_map
+							.entry(cancellation_id)
+							.or_default()
+							.push(work_id);
+					}
+					ScheduledWorkAction::AddInvoked((invoke_id, work)) => {
+						self.invocable_work.insert(invoke_id, work);
+					}
+					ScheduledWorkAction::Invoke(invoke_id) => {
+						self.invoked.push(invoke_id);
+					}
+					ScheduledWorkAction::CancelInvoked(cancelled_invocation_id) => {
+						self.invocable_work.remove(&cancelled_invocation_id);
+						self.invoked
+							.retain(|invoked_id| invoked_id != &cancelled_invocation_id);
+					}
+					ScheduledWorkAction::Cancel(cancelled_id) => {
+						if let Some(work_ids) = self.cancellation_map.remove(&cancelled_id) {
+							for work_id in work_ids {
+								self.active_work.shift_remove(&work_id);
+							}
 						}
 					}
 				}
@@ -191,42 +199,49 @@ where
 		had_actions
 	}
 
-	fn tick_scheduled(&mut self, tick: Tick, context: &mut C::Item<'_>) -> bool {
-		// Each work gets to tick once per tick. This is tracked so that if
-		// new work is scheduled, that also gets ticked in a new loop
-		// without ticking ones already ticked this loop
-		let mut work_ticked = Vec::<WorkId>::new();
-		let mut work_finished_this_tick = Vec::<WorkId>::new();
-
-		for (work_id, (_, work)) in self
-			.active_work
-			.iter_mut()
-			.filter(|(key, _)| !self.already_ticked.contains(key))
+	fn remove_active_work(&mut self, work_id: WorkId) {
+		if let Some((cancellation_id, _)) = self.active_work.shift_remove(&work_id)
+			&& let Some(work_ids) = self.cancellation_map.get_mut(&cancellation_id)
 		{
-			let work_result = work.tick(tick, context);
+			work_ids.retain(|id| id != &work_id);
+			if work_ids.is_empty() {
+				self.cancellation_map.remove(&cancellation_id);
+			}
+		}
+	}
+
+	fn tick_scheduled(&mut self, tick: Tick, context: &mut C::Item<'_>) -> bool {
+		if self.active_work.is_empty() {
+			return true;
+		}
+
+		let work_ids_to_tick: Vec<WorkId> = self
+			.active_work
+			.keys()
+			.copied()
+			.filter(|key| !self.already_ticked.contains(key))
+			.collect();
+
+		let mut any_work_ticked = false;
+
+		for work_id in work_ids_to_tick {
+			let work_result = match self.active_work.get_mut(&work_id) {
+				Some((_, work)) => {
+					any_work_ticked = true;
+					self.already_ticked.insert(work_id);
+					work.tick(tick, context)
+				}
+				None => continue,
+			};
 
 			if matches!(work_result, WorkResult::Done) {
-				work_finished_this_tick.push(*work_id);
+				self.remove_active_work(work_id);
 			}
 
-			work_ticked.push(*work_id);
+			self.drain_scheduler_queue(tick);
 		}
 
-		let no_work_ticked = work_ticked.is_empty();
-
-		for key in work_ticked {
-			self.already_ticked.insert(key);
-		}
-
-		for work_id in work_finished_this_tick {
-			if let Some((cancellation_id, _)) = self.active_work.shift_remove(&work_id)
-				&& let Some(work_ids) = self.cancellation_map.get_mut(&cancellation_id)
-			{
-				work_ids.retain(|id| id != &work_id);
-			}
-		}
-
-		no_work_ticked
+		!any_work_ticked
 	}
 }
 
@@ -279,6 +294,79 @@ mod test {
 
 		assert!(executor.active_work.is_empty());
 		assert!(tracked_work_ids(&executor, cancellation_id).is_empty());
+		assert!(!executor.cancellation_map.contains_key(&cancellation_id));
+		assert!(executor.cancellation_map.is_empty());
+	}
+
+	#[test]
+	fn should_skip_work_cancelled_mid_tick_by_an_earlier_task() {
+		let mut executor = TestExecutor::new(TickingScheduler::default());
+		let mut context = TestContext;
+
+		let scheduler = executor.get_scheduler_handle();
+		let cancel_id_a = scheduler.lock().generate_cancellation_id();
+		let cancel_id_b = scheduler.lock().generate_cancellation_id();
+
+		let b_ran = Arc::new(AtomicUsize::new(0));
+		let b_ran_clone = b_ran.clone();
+		let scheduler_for_a = scheduler.clone();
+
+		{
+			let mut locked = scheduler.lock();
+			locked.schedule_immediate_work(
+				move |_, _| {
+					scheduler_for_a.lock().cancel(cancel_id_b);
+				},
+				cancel_id_a,
+			);
+			locked.schedule_immediate_work(
+				move |_, _| {
+					b_ran_clone.fetch_add(1, Ordering::Relaxed);
+				},
+				cancel_id_b,
+			);
+		}
+
+		executor.tick(Duration::from_millis(1), &mut context);
+
+		assert_eq!(b_ran.load(Ordering::Relaxed), 0);
+		assert!(executor.is_empty());
+		assert!(executor.cancellation_map.is_empty());
+	}
+
+	#[test]
+	fn should_skip_sibling_work_cancelled_mid_tick_under_same_cancellation_id() {
+		let mut executor = TestExecutor::new(TickingScheduler::default());
+		let mut context = TestContext;
+
+		let scheduler = executor.get_scheduler_handle();
+		let shared_cancel_id = scheduler.lock().generate_cancellation_id();
+
+		let b_ran = Arc::new(AtomicUsize::new(0));
+		let b_ran_clone = b_ran.clone();
+		let scheduler_for_a = scheduler.clone();
+
+		{
+			let mut locked = scheduler.lock();
+			locked.schedule_immediate_work(
+				move |_, _| {
+					scheduler_for_a.lock().cancel(shared_cancel_id);
+				},
+				shared_cancel_id,
+			);
+			locked.schedule_immediate_work(
+				move |_, _| {
+					b_ran_clone.fetch_add(1, Ordering::Relaxed);
+				},
+				shared_cancel_id,
+			);
+		}
+
+		executor.tick(Duration::from_millis(1), &mut context);
+
+		assert_eq!(b_ran.load(Ordering::Relaxed), 0);
+		assert!(executor.is_empty());
+		assert!(executor.cancellation_map.is_empty());
 	}
 
 	#[test]
