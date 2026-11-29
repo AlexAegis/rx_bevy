@@ -6,8 +6,8 @@ use std::{
 
 use rx_core_common::{
 	PhantomInvariant, RxObserver, Scheduler, SchedulerHandle, SchedulerScheduleWorkExtension,
-	SharedSubscriber, Signal, Subscriber, SubscriptionLike, WorkCancellationId, WorkResult,
-	WorkTick,
+	SharedSubscriber, Signal, Subscriber, SubscriptionLike, Teardown, WorkCancellationId,
+	WorkResult, WorkTick,
 };
 use rx_core_macro_subscriber_derive::RxSubscriber;
 
@@ -36,7 +36,7 @@ where
 	shared_destination: SharedSubscriber<Destination>,
 	shared_state: Arc<Mutex<AdsrEnvelopeSharedState>>,
 	scheduler: SchedulerHandle<S>,
-	cancellation_id: WorkCancellationId,
+	cancellation_id: Option<WorkCancellationId>,
 	_phantom_data: PhantomInvariant<InError>,
 }
 
@@ -44,88 +44,106 @@ impl<InError, Destination, S> AdsrSubscriber<InError, Destination, S>
 where
 	InError: Signal,
 	Destination: 'static + Subscriber<In = AdsrSignal, InError = InError>,
-	S: Scheduler,
+	S: 'static + Scheduler,
 {
 	pub fn new(
-		destination: Destination,
+		mut destination: Destination,
 		options: AdsrOperatorOptions,
 		scheduler: SchedulerHandle<S>,
 	) -> Self {
-		let shared_destination = SharedSubscriber::new(destination);
 		let shared_state = Arc::new(Mutex::new(AdsrEnvelopeSharedState {
 			is_getting_activated: false,
 			last_signal_was_none: false,
 			options,
 		}));
-		let shared_state_clone = shared_state.clone();
-		let shared_destination_clone = shared_destination.clone();
-		let scheduler_clone = scheduler.clone();
-		let mut scheduler_lock = scheduler_clone.lock();
-		let cancellation_id = scheduler_lock.generate_cancellation_id();
-		let mut last_now = Duration::from_millis(0);
-		let mut envelope_state = AdsrEnvelopeState::default();
-		scheduler_lock.schedule_continuous_work(
-			move |tick, _context| {
-				let mut destination_lock = shared_destination_clone.lock();
-				if destination_lock.is_closed() {
-					return WorkResult::Done;
-				}
 
-				let next = {
-					let Ok(mut state) = shared_state_clone.lock() else {
+		if destination.is_closed() {
+			return Self {
+				shared_destination: SharedSubscriber::new(destination),
+				scheduler,
+				shared_state,
+				cancellation_id: None,
+				_phantom_data: PhantomData,
+			};
+		}
+
+		let cancellation_id = scheduler.lock().generate_cancellation_id();
+		destination.add_teardown(Teardown::new_work_cancellation(
+			cancellation_id,
+			scheduler.clone(),
+		));
+		let shared_destination = SharedSubscriber::new(destination);
+
+		{
+			let shared_state_clone = shared_state.clone();
+			let mut shared_destination_clone = shared_destination.clone();
+			let mut scheduler_lock = scheduler.lock();
+			let mut last_now: Option<Duration> = None;
+			let mut envelope_state = AdsrEnvelopeState::default();
+			scheduler_lock.schedule_continuous_work(
+				move |tick, _context| {
+					if shared_destination_clone.is_closed() {
 						return WorkResult::Done;
+					}
+
+					let next = {
+						let Ok(mut state) = shared_state_clone.lock() else {
+							return WorkResult::Done;
+						};
+
+						let now = tick.now();
+						let delta = last_now
+							.map(|prev| now.saturating_sub(prev))
+							.unwrap_or(Duration::ZERO);
+						last_now = Some(now);
+
+						let next = envelope_state.calculate_output(
+							state.options.envelope,
+							state.is_getting_activated,
+							now,
+							delta,
+						);
+
+						if state.options.reset_input_on_tick {
+							state.is_getting_activated = false;
+						}
+
+						let current_phase_is_none =
+							matches!(next.adsr_envelope_phase, AdsrEnvelopePhase::None);
+						let last_signal_was_none = state.last_signal_was_none;
+						state.last_signal_was_none = current_phase_is_none;
+						// If `always_emit_none`, it always emits.
+						// If the current phase isn't `None`, then it also should emit because it's a useful value.
+						// If the last signal was not `None`, then the current value should be emitted even if it's
+						// a `None` to have at least one `None` emitted at the end of an activation.
+						if state.options.always_emit_none
+							|| !current_phase_is_none
+							|| !last_signal_was_none
+						{
+							Some(next)
+						} else {
+							None
+						}
 					};
 
-					let now = tick.now();
-					let delta = now - last_now;
-					last_now = now;
-
-					let next = envelope_state.calculate_output(
-						state.options.envelope,
-						state.is_getting_activated,
-						now,
-						delta,
-					);
-
-					if state.options.reset_input_on_tick {
-						state.is_getting_activated = false;
+					if let Some(next) = next {
+						shared_destination_clone.next(next);
+						if shared_destination_clone.is_closed() {
+							return WorkResult::Done;
+						}
 					}
 
-					let current_phase_is_none =
-						matches!(next.adsr_envelope_phase, AdsrEnvelopePhase::None);
-					let last_signal_was_none = state.last_signal_was_none;
-					state.last_signal_was_none = current_phase_is_none;
-					// If `always_emit_none`, it always emits.
-					// If the current phase isn't `None`, then it also should emit because it's a useful value.
-					// If the last signal was not `None`, then the current value should be emitted even if it's
-					// a `None` to have at least one `None` emitted at the end of an activation.
-					if state.options.always_emit_none
-						|| !current_phase_is_none
-						|| !last_signal_was_none
-					{
-						Some(next)
-					} else {
-						None
-					}
-				};
-
-				if let Some(next) = next {
-					destination_lock.next(next);
-					if destination_lock.is_closed() {
-						return WorkResult::Done;
-					}
-				}
-
-				WorkResult::Pending
-			},
-			cancellation_id,
-		);
+					WorkResult::Pending
+				},
+				cancellation_id,
+			);
+		}
 
 		Self {
 			shared_destination,
 			scheduler,
 			shared_state,
-			cancellation_id,
+			cancellation_id: Some(cancellation_id),
 			_phantom_data: PhantomData,
 		}
 	}
@@ -149,11 +167,17 @@ where
 
 	#[inline]
 	fn error(&mut self, error: Self::InError) {
+		if let Some(cancellation_id) = self.cancellation_id.take() {
+			self.scheduler.lock().cancel(cancellation_id);
+		}
 		self.shared_destination.error(error);
 	}
 
 	#[inline]
 	fn complete(&mut self) {
+		if let Some(cancellation_id) = self.cancellation_id.take() {
+			self.scheduler.lock().cancel(cancellation_id);
+		}
 		self.shared_destination.complete();
 	}
 }
@@ -170,7 +194,9 @@ where
 	}
 
 	fn unsubscribe(&mut self) {
-		self.scheduler.lock().cancel(self.cancellation_id);
+		if let Some(cancellation_id) = self.cancellation_id.take() {
+			self.scheduler.lock().cancel(cancellation_id);
+		}
 		self.shared_destination.unsubscribe();
 	}
 }
