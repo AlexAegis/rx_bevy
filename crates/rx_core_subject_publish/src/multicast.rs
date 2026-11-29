@@ -60,28 +60,28 @@ where
 		}
 	}
 
-	pub(crate) fn next(&mut self, next: In) {
-		for destination in self.subscribers.values_mut() {
+	fn dispatch(
+		&mut self,
+		mut f: impl FnMut(&mut Arc<Mutex<dyn Subscriber<In = In, InError = InError>>>),
+	) {
+		self.subscribers.retain(|_, destination| {
 			if !destination.is_closed() {
-				destination.next(next.clone());
+				f(destination);
 			}
-		}
+			!destination.is_closed()
+		});
+	}
+
+	pub(crate) fn next(&mut self, next: In) {
+		self.dispatch(|destination| destination.next(next.clone()));
 	}
 
 	pub(crate) fn error(&mut self, error: InError) {
-		for destination in self.subscribers.values_mut() {
-			if !destination.is_closed() {
-				destination.error(error.clone());
-			}
-		}
+		self.dispatch(|destination| destination.error(error.clone()));
 	}
 
 	pub(crate) fn complete(&mut self) {
-		for destination in self.subscribers.values_mut() {
-			if !destination.is_closed() {
-				destination.complete();
-			}
-		}
+		self.dispatch(|destination| destination.complete());
 	}
 
 	pub(crate) fn unsubscribe(&mut self) {
