@@ -76,19 +76,25 @@ where
 {
 	#[inline]
 	fn next(&mut self, next: Self::In) {
-		println!("{}next: {:?}", self.get_prefix(), next);
+		if !self.is_closed() {
+			println!("{}next: {:?}", self.get_prefix(), next);
+		}
 	}
 
 	#[inline]
 	fn error(&mut self, error: Self::InError) {
-		println!("{}error: {:?}", self.get_prefix(), error);
-		self.unsubscribe();
+		if !self.is_closed() {
+			println!("{}error: {:?}", self.get_prefix(), error);
+			self.unsubscribe();
+		}
 	}
 
 	#[inline]
 	fn complete(&mut self) {
-		println!("{}completed", self.get_prefix());
-		self.unsubscribe();
+		if !self.is_closed() {
+			println!("{}completed", self.get_prefix());
+			self.unsubscribe();
+		}
 	}
 }
 

@@ -70,16 +70,21 @@ where
 
 		if let Some(latest) = latest {
 			self.destination.next((next, latest));
+			if self.destination.is_closed() {
+				self.inner_subscription.unsubscribe();
+			}
 		}
 	}
 
 	#[inline]
 	fn error(&mut self, error: Self::InError) {
+		self.inner_subscription.unsubscribe();
 		self.destination.error(error);
 	}
 
 	#[inline]
 	fn complete(&mut self) {
+		self.inner_subscription.unsubscribe();
 		self.destination.complete();
 	}
 }

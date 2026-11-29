@@ -1,6 +1,8 @@
+mod shared_tap_destination;
 mod tap_operator;
 mod tap_subscriber;
 
+pub use shared_tap_destination::*;
 pub use tap_subscriber::*;
 
 pub mod operator {
