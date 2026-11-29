@@ -1,4 +1,9 @@
-use bevy_ecs::{component::Component, lifecycle::HookContext, world::DeferredWorld};
+use bevy_ecs::{
+	component::Component,
+	entity::Entity,
+	lifecycle::HookContext,
+	world::{DeferredWorld, World},
+};
 use rx_core_common::{
 	Observable, RxObserver, SubjectLike, Subscriber, SubscriptionLike, UpgradeableObserver,
 };
@@ -7,6 +12,7 @@ use rx_core_macro_subject_derive::RxSubject;
 use crate::{
 	ObservableOutputs, ObservableSubscriptions, SignalObserverRef, SignalObserverSatelliteBundle,
 	SubscribeEventObserverSatelliteBundle, SubscribeObserverRef,
+	remove_observable_outputs_if_unused,
 };
 
 /// # [SubjectComponent]
@@ -42,7 +48,11 @@ use crate::{
 #[rx_out(Subject::Out)]
 #[rx_out_error(Subject::OutError)]
 #[rx_delegate_subscription_like_to_destination]
-#[component(on_insert=subject_on_insert::<Subject>, on_remove=subject_on_remove::<Subject>)]
+#[component(
+	on_insert = subject_on_insert::<Subject>,
+	on_discard = subject_on_discard::<Subject>,
+	on_remove = subject_on_remove::<Subject>,
+)]
 #[require(ObservableSubscriptions::<Subject>, ObservableOutputs::<Subject::Out, Subject::OutError>)]
 pub struct SubjectComponent<Subject>
 where
@@ -102,18 +112,82 @@ where
 	}
 }
 
+fn ensure_subject_satellites<Subject>(world: &mut World, entity: Entity)
+where
+	Subject: 'static + SubjectLike + Send + Sync,
+{
+	if world.get_entity(entity).is_ok_and(|entity_ref| {
+		entity_ref.contains::<SubjectComponent<Subject>>()
+			&& !entity_ref.contains::<ObservableOutputs<Subject::Out, Subject::OutError>>()
+	}) && let Ok(mut entity_mut) = world.get_entity_mut(entity)
+	{
+		entity_mut.insert(ObservableOutputs::<Subject::Out, Subject::OutError>::default());
+	}
+
+	if world.get_entity(entity).is_ok_and(|entity_ref| {
+		entity_ref.contains::<SubjectComponent<Subject>>()
+			&& !entity_ref.contains::<SubscribeObserverRef<Subject>>()
+	}) {
+		world.spawn(SubscribeEventObserverSatelliteBundle::<Subject>::new::<
+			SubjectComponent<Subject>,
+		>(entity));
+	}
+
+	if world.get_entity(entity).is_ok_and(|entity_ref| {
+		entity_ref.contains::<SubjectComponent<Subject>>()
+			&& !entity_ref.contains::<SignalObserverRef<Subject>>()
+	}) {
+		world.spawn(SignalObserverSatelliteBundle::<Subject>::new::<
+			SubjectComponent<Subject>,
+		>(entity));
+	}
+}
+
 fn subject_on_insert<Subject>(mut deferred_world: DeferredWorld, hook_context: HookContext)
 where
 	Subject: 'static + SubjectLike + Send + Sync,
 {
-	let mut commands = deferred_world.commands();
-	commands.spawn(SubscribeEventObserverSatelliteBundle::<Subject>::new::<
-		SubjectComponent<Subject>,
-	>(hook_context.entity));
+	let entity = hook_context.entity;
+	deferred_world
+		.commands()
+		.queue(move |world: &mut World| ensure_subject_satellites::<Subject>(world, entity));
+}
 
-	commands.spawn(SignalObserverSatelliteBundle::<Subject>::new::<
-		SubjectComponent<Subject>,
-	>(hook_context.entity));
+fn subject_on_discard<Subject>(mut deferred_world: DeferredWorld, hook_context: HookContext)
+where
+	Subject: 'static + SubjectLike + Send + Sync,
+{
+	let entity = hook_context.entity;
+	let subscribe_observer_ref = deferred_world
+		.get::<SubscribeObserverRef<Subject>>(entity)
+		.map(|observer_ref| **observer_ref);
+
+	let signal_observer_ref = deferred_world
+		.get::<SignalObserverRef<Subject>>(entity)
+		.map(|observer_ref| **observer_ref);
+
+	if subscribe_observer_ref.is_some() || signal_observer_ref.is_some() {
+		deferred_world.commands().queue(move |world: &mut World| {
+			if let Some(subscribe_observer_entity) = subscribe_observer_ref
+				&& let Ok(observer_mut) = world.get_entity_mut(subscribe_observer_entity)
+			{
+				observer_mut.despawn();
+			}
+
+			if let Some(signal_observer_entity) = signal_observer_ref
+				&& let Ok(observer_mut) = world.get_entity_mut(signal_observer_entity)
+			{
+				observer_mut.despawn();
+			}
+
+			ensure_subject_satellites::<Subject>(world, entity);
+		});
+	}
+
+	if let Some(mut subject_component) = deferred_world.get_mut::<SubjectComponent<Subject>>(entity)
+	{
+		subject_component.unsubscribe();
+	}
 }
 
 /// Remove related components along with the subject
@@ -121,34 +195,24 @@ fn subject_on_remove<Subject>(mut deferred_world: DeferredWorld, hook_context: H
 where
 	Subject: 'static + SubjectLike + Send + Sync,
 {
-	let subscribe_observer_ref = deferred_world
-		.get::<SubscribeObserverRef<Subject>>(hook_context.entity)
-		.map(|observer_ref| **observer_ref);
+	let entity = hook_context.entity;
+	deferred_world.commands().queue(move |world: &mut World| {
+		let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
+			return;
+		};
 
-	let signal_observer_ref = deferred_world
-		.get::<SignalObserverRef<Subject>>(hook_context.entity)
-		.map(|observer_ref| **observer_ref);
+		if entity_mut.contains::<SubjectComponent<Subject>>() {
+			return;
+		}
 
-	let mut commands = deferred_world.commands();
+		entity_mut.remove::<(
+			ObservableSubscriptions<Subject>,
+			SubscribeObserverRef<Subject>,
+			SignalObserverRef<Subject>,
+		)>();
 
-	if let Some(subscribe_observer_entity) = subscribe_observer_ref {
-		commands.entity(subscribe_observer_entity).try_despawn();
-	}
-
-	if let Some(signal_observer_entity) = signal_observer_ref {
-		commands.entity(signal_observer_entity).try_despawn();
-	}
-
-	commands
-		.entity(hook_context.entity)
-		.try_remove::<ObservableSubscriptions<Subject>>()
-		.try_remove::<SubscribeObserverRef<Subject>>()
-		.try_remove::<SignalObserverRef<Subject>>()
-		.try_remove::<ObservableOutputs<Subject::Out, Subject::OutError>>();
-
-	let mut subject_component = deferred_world
-		.get_mut::<SubjectComponent<Subject>>(hook_context.entity)
-		.unwrap();
-
-	subject_component.unsubscribe();
+		if let Ok(mut entity_mut) = world.get_entity_mut(entity) {
+			remove_observable_outputs_if_unused::<Subject::Out, Subject::OutError>(&mut entity_mut);
+		}
+	});
 }
