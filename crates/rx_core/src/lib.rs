@@ -1,5 +1,3 @@
-#![no_std]
-
 pub use rx_core_common::*;
 
 pub mod observable {

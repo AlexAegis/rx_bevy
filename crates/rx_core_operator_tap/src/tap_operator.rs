@@ -1,10 +1,8 @@
 use derive_where::derive_where;
-use rx_core_common::{
-	ComposableOperator, ObserverSubscriber, RxObserver, SharedSubscriber, Subscriber,
-};
+use rx_core_common::{ComposableOperator, RxObserver, Subscriber};
 use rx_core_macro_operator_derive::RxOperator;
 
-use crate::TapSubscriber;
+use crate::{SharedTapDestination, TapSubscriber};
 
 #[derive_where(Debug, Clone)]
 #[derive(RxOperator)]
@@ -19,7 +17,7 @@ where
 	TapDestination::InError: Clone,
 {
 	#[derive_where(skip(Debug))]
-	tap_destination: SharedSubscriber<ObserverSubscriber<TapDestination>>,
+	tap_destination: SharedTapDestination<TapDestination>,
 }
 
 impl<TapDestination> TapOperator<TapDestination>
@@ -30,7 +28,7 @@ where
 {
 	pub fn new(tap_destination: TapDestination) -> Self {
 		Self {
-			tap_destination: SharedSubscriber::new(ObserverSubscriber::new(tap_destination)),
+			tap_destination: SharedTapDestination::new(tap_destination),
 		}
 	}
 }

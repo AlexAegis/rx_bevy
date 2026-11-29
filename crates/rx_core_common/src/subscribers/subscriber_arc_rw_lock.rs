@@ -1,8 +1,8 @@
 use std::sync::{Arc, RwLock};
 
 use crate::{
-	Observable, ObservableOutput, ObserverInput, ObserverUpgradesToSelf, PrimaryCategorySubscriber,
-	RxObserver, SharedDestination, Subscriber, SubscriptionLike, Teardown, TeardownCollection,
+	Observable, ObservableOutput, ObserverInput, ObserverUpgradesToSelf, RxObserver,
+	SharedDestination, Subscriber, SubscriptionLike, Teardown, TeardownCollection,
 	WithPrimaryCategory,
 };
 
@@ -10,7 +10,7 @@ impl<Destination> WithPrimaryCategory for Arc<RwLock<Destination>>
 where
 	Destination: ?Sized + WithPrimaryCategory,
 {
-	type PrimaryCategory = PrimaryCategorySubscriber;
+	type PrimaryCategory = Destination::PrimaryCategory;
 }
 
 impl<Destination> ObserverUpgradesToSelf for Arc<RwLock<Destination>> where

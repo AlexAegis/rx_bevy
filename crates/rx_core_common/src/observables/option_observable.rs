@@ -1,5 +1,6 @@
 use crate::{
-	Observable, ObservableOutput, OptionSubscription, UpgradeableObserver, WithPrimaryCategory,
+	Observable, ObservableOutput, OptionSubscription, SubscriptionLike, UpgradeableObserver,
+	WithPrimaryCategory,
 };
 
 impl<O> ObservableOutput for Option<O>
@@ -36,6 +37,15 @@ where
 			+ Send
 			+ Sync,
 	{
-		OptionSubscription::new(self.as_mut().map(|obs| obs.subscribe(destination)))
+		match self.as_mut() {
+			Some(obs) => OptionSubscription::new(Some(obs.subscribe(destination))),
+			None => {
+				let mut destination = destination.upgrade();
+				if !destination.is_closed() {
+					destination.unsubscribe();
+				}
+				OptionSubscription::new(None)
+			}
+		}
 	}
 }

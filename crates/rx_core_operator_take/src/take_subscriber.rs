@@ -26,7 +26,7 @@ where
 			destination.complete();
 		}
 
-		let closed: SubscriptionClosedFlag = destination.is_closed().into();
+		let closed: SubscriptionClosedFlag = (count == 0 || destination.is_closed()).into();
 
 		Self {
 			destination,
@@ -41,7 +41,7 @@ where
 	Destination: Subscriber,
 {
 	fn next(&mut self, next: Self::In) {
-		if self.count > 0 {
+		if !self.is_closed() && self.count > 0 {
 			self.count -= 1;
 			self.destination.next(next);
 
@@ -53,14 +53,18 @@ where
 
 	#[inline]
 	fn error(&mut self, error: Self::InError) {
-		self.destination.error(error);
-		self.closed.close();
+		if !self.is_closed() {
+			self.destination.error(error);
+			self.closed.close();
+		}
 	}
 
 	#[inline]
 	fn complete(&mut self) {
-		self.destination.complete();
-		self.closed.close();
+		if !self.is_closed() {
+			self.destination.complete();
+			self.closed.close();
+		}
 	}
 }
 
