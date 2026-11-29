@@ -77,26 +77,28 @@ where
 	InError: Signal,
 {
 	/// Pushes a new notification onto the queue using `push_back`.
-	/// If this is the first notification, it also updates the queue's state
-	/// to reflect the state of its "front".
+	/// Updates the queue's state to reflect the front of the queue.
 	pub fn push(&mut self, notification: SubscriberNotification<In, InError>) {
-		if self.count_nexts() >= self.options.max_queue_length
-			&& matches!(notification, SubscriberNotification::Next(_))
-		{
-			match self.options.overflow_behavior {
-				QueueOverflowBehavior::DropOldest => self.drop_oldest(),
-				QueueOverflowBehavior::IgnoreNext => return,
+		if matches!(notification, SubscriberNotification::Next(_)) {
+			if self.options.max_queue_length == 0 {
+				return;
+			}
+			if self.count_nexts() >= self.options.max_queue_length {
+				match self.options.overflow_behavior {
+					QueueOverflowBehavior::DropOldest => self.drop_oldest(),
+					QueueOverflowBehavior::IgnoreNext => return,
+				}
 			}
 		}
 
 		if let SubscriberNotification::Error(error) = notification {
-			self.error = Some(error);
-			self.state.error();
-		} else {
-			if self.queue.is_empty() {
-				self.state.update_with_notification(&notification);
+			if !self.state.is_closed() {
+				self.error = Some(error);
+				self.state.error();
 			}
+		} else {
 			self.queue.push_back(notification);
+			self.update_with_front_notification();
 		}
 	}
 
@@ -107,7 +109,7 @@ where
 			.position(|notification| matches!(notification, SubscriberNotification::Next(_)))
 		{
 			self.queue.remove(oldest_next_index);
-			if oldest_next_index == 0 && !self.state.is_closed() {
+			if oldest_next_index == 0 {
 				self.update_with_front_notification();
 			}
 		}
@@ -157,8 +159,30 @@ where
 	}
 
 	fn update_with_front_notification(&mut self) {
-		if let Some(front_notification) = self.queue.front() {
-			self.state.update_with_notification(front_notification);
+		for notification in &self.queue {
+			match notification {
+				SubscriberNotification::Next(_) => {
+					if !self.state.is_closed() {
+						self.state.next();
+					}
+					break;
+				}
+				SubscriberNotification::Complete => {
+					if !self.state.is_closed() {
+						self.state.complete();
+					}
+				}
+				SubscriberNotification::Unsubscribe => {
+					if !self.state.is_unsubscribed() {
+						self.state.unsubscribe();
+					}
+				}
+				SubscriberNotification::Error(_) => {
+					if !self.state.is_closed() {
+						self.state.error();
+					}
+				}
+			}
 		}
 	}
 
@@ -169,19 +193,16 @@ where
 
 	#[inline]
 	pub fn complete(&mut self) {
-		self.queue.push_back(SubscriberNotification::Complete);
-		self.state.complete();
+		self.push(SubscriberNotification::Complete);
 	}
 
 	#[inline]
 	pub fn error(&mut self, error: InError) {
-		self.queue.push_back(SubscriberNotification::Error(error));
-		self.state.error();
+		self.push(SubscriberNotification::Error(error));
 	}
 
 	#[inline]
 	pub fn unsubscribe(&mut self) {
-		self.queue.push_back(SubscriberNotification::Unsubscribe);
-		self.state.unsubscribe();
+		self.push(SubscriberNotification::Unsubscribe);
 	}
 }
