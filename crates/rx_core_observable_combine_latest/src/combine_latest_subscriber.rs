@@ -100,6 +100,10 @@ where
 	O2::OutError: Into<Destination::InError>,
 {
 	fn next(&mut self, next: Self::In) {
+		if self.is_closed() {
+			return;
+		}
+
 		let either_was_next = match next {
 			EitherObservableNotification2::O1(notification) => {
 				let is_next = matches!(notification, SubscriberNotification::Next(_));
@@ -114,7 +118,9 @@ where
 		};
 
 		if let Some(error) = self.take_either_error() {
-			self.destination.error(error);
+			if !self.is_closed() {
+				self.destination.error(error);
+			}
 			return;
 		}
 

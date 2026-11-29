@@ -90,6 +90,10 @@ where
 	O2::OutError: Into<Destination::InError>,
 {
 	fn next(&mut self, next: Self::In) {
+		if self.is_closed() {
+			return;
+		}
+
 		let mut o1_just_nexted = false;
 		let mut o2_just_nexted = false;
 		match next {
@@ -104,7 +108,9 @@ where
 		};
 
 		if let Some(error) = self.take_either_error() {
-			self.destination.error(error);
+			if !self.is_closed() {
+				self.destination.error(error);
+			}
 			return;
 		}
 

@@ -1,6 +1,6 @@
 use rx_core_common::{
-	Observable, SharedSubscriber, SharedSubscription, Subscriber, TeardownCollection,
-	TeardownCollectionExtension, UpgradeableObserver,
+	Observable, SharedSubscriber, SharedSubscription, Subscriber, SubscriptionLike,
+	TeardownCollection, TeardownCollectionExtension, UpgradeableObserver,
 };
 use rx_core_macro_observable_derive::RxObservable;
 use rx_core_notification_variadics::{
@@ -65,23 +65,28 @@ where
 		let mut shared_subscriber =
 			SharedSubscriber::new(CombineLatestSubscriber::<_, O1, O2>::new(destination));
 
-		let s1 = self.observable_1.subscribe(EitherSubscriber2::<
-			EitherNotificationSelector1Of2<O1, O2>,
-			_,
-			O1,
-			O2,
-		>::new(shared_subscriber.clone()));
-
-		let s2 = self.observable_2.subscribe(EitherSubscriber2::<
-			EitherNotificationSelector2Of2<O1, O2>,
-			_,
-			O1,
-			O2,
-		>::new(shared_subscriber.clone()));
-
 		shared_subscriber.add(subscription.clone());
-		subscription.add_teardown(s1.into());
-		subscription.add_teardown(s2.into());
+
+		if !shared_subscriber.is_closed() {
+			let s1 = self.observable_1.subscribe(EitherSubscriber2::<
+				EitherNotificationSelector1Of2<O1, O2>,
+				_,
+				O1,
+				O2,
+			>::new(shared_subscriber.clone()));
+			subscription.add_teardown(s1.into());
+		}
+
+		if !shared_subscriber.is_closed() {
+			let s2 = self.observable_2.subscribe(EitherSubscriber2::<
+				EitherNotificationSelector2Of2<O1, O2>,
+				_,
+				O1,
+				O2,
+			>::new(shared_subscriber.clone()));
+			subscription.add_teardown(s2.into());
+		}
+
 		subscription
 	}
 }
