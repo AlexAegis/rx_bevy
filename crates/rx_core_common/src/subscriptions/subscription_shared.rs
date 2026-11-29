@@ -1,11 +1,11 @@
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 use rx_core_macro_subscription_derive::RxSubscription;
 
 use crate::{
 	LockWithPoisonBehavior, SubscriptionClosedFlag, SubscriptionData, SubscriptionLike,
 	SubscriptionLikePushNotificationExtension, SubscriptionNotification, SubscriptionWithTeardown,
-	TeardownCollectionExtension,
+	Teardown, TeardownCollection, TeardownCollectionExtension,
 };
 
 pub(crate) const SUBSCRIPTION_MAX_RECURSION_DEPTH: usize = 10;
@@ -16,6 +16,7 @@ pub(crate) struct SubscriptionUnsubscribeLockError;
 #[derive(Debug)]
 struct SubscriptionDeferredState {
 	pub(crate) deferred_notifications_queue: Vec<SubscriptionNotification>,
+	pub(crate) deferred_teardowns: Vec<Teardown>,
 
 	/// Separate close flag for the real, applied closedness, as non-deferred
 	/// signals only have to respect this.
@@ -38,14 +39,22 @@ impl SubscriptionDeferredState {
 		self.deferred_notifications_queue.push(notification);
 	}
 
+	pub(crate) fn defer_teardown(&mut self, teardown: Teardown) {
+		self.deferred_teardowns.push(teardown);
+	}
+
 	pub(crate) fn take_notification_queue(&mut self) -> Vec<SubscriptionNotification> {
 		std::mem::take(&mut self.deferred_notifications_queue)
 	}
 
+	pub(crate) fn take_deferred_teardowns(&mut self) -> Vec<Teardown> {
+		std::mem::take(&mut self.deferred_teardowns)
+	}
+
 	/// The state is considered dirty when there are unprocessed notifications
-	/// in the queue.
+	/// or teardowns in the queue.
 	pub(crate) fn is_dirty(&self) -> bool {
-		!self.deferred_notifications_queue.is_empty()
+		!self.deferred_notifications_queue.is_empty() || !self.deferred_teardowns.is_empty()
 	}
 
 	pub(crate) fn is_unsubscribed(&self) -> bool {
@@ -67,10 +76,12 @@ impl Drop for SubscriptionDeferredState {
 		// The flag might not be closed on drop
 		self.closed_flag.close();
 
-		debug_assert!(
-			!self.is_dirty(),
-			"SubscriptionDeferredState was dropped dirty!"
-		);
+		if !std::thread::panicking() {
+			debug_assert!(
+				!self.is_dirty(),
+				"SubscriptionDeferredState was dropped dirty!"
+			);
+		}
 	}
 }
 
@@ -80,16 +91,15 @@ impl Default for SubscriptionDeferredState {
 			closed_flag: false.into(),
 			observed_unsubscribe: false,
 			deferred_notifications_queue: Vec::default(),
+			deferred_teardowns: Vec::default(),
 		}
 	}
 }
 
 #[derive(RxSubscription, Default, Clone, Debug)]
 #[_rx_core_common_crate(crate)]
-#[rx_delegate_teardown_collection]
 #[rx_skip_unsubscribe_on_drop_impl] // It's shared
 pub struct SharedSubscription {
-	#[destination]
 	subscription: Arc<Mutex<SubscriptionData>>,
 	deferred_state: Arc<Mutex<SubscriptionDeferredState>>,
 }
@@ -121,7 +131,7 @@ impl SharedSubscription {
 		subscriber: &mut MutexGuard<'_, SubscriptionData>,
 	) {
 		for queue_depth in 0..=SUBSCRIPTION_MAX_RECURSION_DEPTH {
-			let notifications = {
+			let (teardowns, notifications) = {
 				let mut locked_state = state.lock_ignore_poison();
 
 				// Don't panic on the last round if the queue is already empty.
@@ -135,8 +145,20 @@ impl SharedSubscription {
 					)
 				}
 
-				locked_state.take_notification_queue()
+				(
+					locked_state.take_deferred_teardowns(),
+					locked_state.take_notification_queue(),
+				)
 			};
+
+			for teardown in teardowns {
+				if state.lock_clear_poison().is_closed_ignoring_deferred() || subscriber.is_closed()
+				{
+					teardown.execute();
+				} else {
+					subscriber.add_teardown(teardown);
+				}
+			}
 
 			// Each closedness check acquires a fresh lock for up-to-date
 			// information and immediately releases it to allow applied
@@ -204,6 +226,52 @@ impl SubscriptionLike for SharedSubscription {
 	}
 }
 
+impl TeardownCollection for SharedSubscription {
+	fn add_teardown(&mut self, teardown: Teardown) {
+		if self.is_closed() {
+			teardown.execute();
+			return;
+		}
+
+		match self.subscription.try_lock() {
+			Ok(mut subscription) => {
+				Self::apply_notification_queue(self.deferred_state.clone(), &mut subscription);
+				if subscription.is_closed() || self.deferred_state.lock_ignore_poison().is_closed()
+				{
+					drop(subscription);
+					teardown.execute();
+				} else {
+					subscription.add_teardown(teardown);
+				}
+			}
+			Err(TryLockError::WouldBlock) => {
+				let immediate_teardown = {
+					let mut state = self.deferred_state.lock_ignore_poison();
+					if state.is_closed() {
+						Some(teardown)
+					} else {
+						state.defer_teardown(teardown);
+						None
+					}
+				};
+				if let Some(teardown) = immediate_teardown {
+					teardown.execute();
+				}
+			}
+			Err(TryLockError::Poisoned(poison_error)) => {
+				let mut subscription = poison_error.into_inner();
+				if !subscription.is_closed() {
+					subscription.unsubscribe();
+				}
+				drop(subscription);
+				teardown.execute();
+			}
+		}
+
+		self.try_apply_deferred();
+	}
+}
+
 impl Drop for SharedSubscription {
 	fn drop(&mut self) {
 		// Don't do anything, it's shared
@@ -214,8 +282,6 @@ impl Drop for SharedSubscription {
 #[cfg(test)]
 mod test {
 	use std::sync::atomic::{AtomicBool, Ordering};
-
-	use crate::Teardown;
 
 	use super::*;
 
