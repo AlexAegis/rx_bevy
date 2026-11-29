@@ -1,8 +1,10 @@
+mod retry_dispatch;
 mod retry_observable;
 mod retry_operator;
 mod retry_subscriber;
 
 pub(crate) mod internal {
+	pub(crate) use super::retry_dispatch::*;
 	pub(crate) use super::retry_subscriber::*;
 }
 

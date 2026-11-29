@@ -1,12 +1,12 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::Ordering};
 
 use rx_core_common::{
 	LockWithPoisonBehavior, Observable, ObserverTerminalNotification, RxObserver, SharedSubscriber,
-	SharedSubscription, Subscriber, SubscriptionLike, TeardownCollectionExtension,
+	Subscriber, SubscriptionLike,
 };
 use rx_core_macro_subscriber_derive::RxSubscriber;
 
-pub(crate) const SOURCE_STEAL: &str = "Source should be present!";
+use crate::internal::{RetryContext, RetryDispatchState, dispatch_retry_operation};
 
 #[derive(RxSubscriber)]
 #[rx_in(Destination::In)]
@@ -17,15 +17,14 @@ where
 	Source: 'static + Observable + Send + Sync,
 	Destination: 'static + Subscriber<In = Source::Out, InError = Source::OutError>,
 {
-	source: Arc<Mutex<Option<Source>>>,
+	source: Arc<Mutex<Source>>,
+	dispatch_state: Arc<Mutex<RetryDispatchState<Source::Out, Source::OutError>>>,
 	retries: usize,
-	max_retries: usize,
+	handed_off: bool,
 	finished_with: Option<ObserverTerminalNotification<Source::OutError>>,
 	#[destination]
 	destination: SharedSubscriber<Destination>,
-	outer_subscription: SharedSubscription,
-	last_subscription: Arc<Mutex<Option<SharedSubscription>>>,
-	caught_error: Arc<Mutex<Option<Source::OutError>>>,
+	context: RetryContext<Source::OutError>,
 }
 
 impl<Source, Destination> RetrySubscriber<Source, Destination>
@@ -34,36 +33,21 @@ where
 	Destination: 'static + Subscriber<In = Source::Out, InError = Source::OutError>,
 {
 	pub(crate) fn new(
-		source: Arc<Mutex<Option<Source>>>,
+		source: Arc<Mutex<Source>>,
+		dispatch_state: Arc<Mutex<RetryDispatchState<Source::Out, Source::OutError>>>,
 		destination: SharedSubscriber<Destination>,
-		max_retries: usize,
+		context: RetryContext<Source::OutError>,
 		retries: usize,
-		outer_subscription: SharedSubscription,
-		last_subscription: Arc<Mutex<Option<SharedSubscription>>>,
-		caught_error: Arc<Mutex<Option<Source::OutError>>>,
 	) -> Self {
 		Self {
 			source,
+			dispatch_state,
 			destination,
-			outer_subscription,
+			context,
+			handed_off: false,
 			finished_with: None,
-			max_retries,
 			retries,
-			caught_error,
-			last_subscription,
 		}
-	}
-
-	#[inline]
-	fn reset(&mut self) {
-		if let Some(mut last_subscription) = self.last_subscription.lock_ignore_poison().take()
-			&& !last_subscription.is_closed()
-		{
-			last_subscription.unsubscribe();
-		};
-
-		self.finished_with = None;
-		self.caught_error.lock_ignore_poison().take();
 	}
 
 	fn finish(&mut self) {
@@ -73,7 +57,7 @@ where
 			None => {}
 		}
 
-		self.outer_subscription.unsubscribe();
+		self.context.outer_subscription.unsubscribe();
 		self.destination.unsubscribe();
 	}
 }
@@ -85,61 +69,54 @@ where
 {
 	#[inline]
 	fn next(&mut self, next: Self::In) {
+		if self.is_closed() {
+			return;
+		}
 		self.destination.next(next);
 
-		if self.destination.is_closed() {
+		if self.destination.is_closed() || self.context.outer_subscription.is_closed() {
 			self.unsubscribe();
 		}
 	}
 
 	fn error(&mut self, error: Self::InError) {
-		// If the source is "stolen", it's still owned by the observables
-		// subscribe method. It will check the caught error and retry there.
-		if self.source.lock_ignore_poison().is_none() {
-			self.caught_error.lock_ignore_poison().replace(error);
+		if self.is_closed() {
 			return;
-		};
-
-		while self.retries <= self.max_retries {
-			let mut stolen_source = self.source.lock_ignore_poison().take().expect(SOURCE_STEAL);
-			self.reset();
-			self.retries += 1;
-
-			let next_subscription = stolen_source.subscribe(RetrySubscriber::new(
-				self.source.clone(),
-				self.destination.clone(),
-				self.max_retries,
-				self.retries,
-				self.outer_subscription.clone(),
-				self.last_subscription.clone(),
-				self.caught_error.clone(),
-			));
-
-			self.source.lock_ignore_poison().replace(stolen_source);
-
-			if !next_subscription.is_closed() {
-				self.last_subscription
-					.lock_ignore_poison()
-					.replace(SharedSubscription::new(next_subscription));
-			}
-
-			if self.caught_error.lock_ignore_poison().is_some() {
-				continue;
-			} else {
-				self.outer_subscription.add(self.last_subscription.clone());
-				break;
-			}
 		}
 
-		self.finished_with = Some(ObserverTerminalNotification::Error(error));
+		if self.context.in_subscribe.load(Ordering::Acquire) {
+			self.context
+				.caught_error
+				.lock_ignore_poison()
+				.replace(error);
+			self.handed_off = true;
+			return;
+		}
 
-		if self.retries > self.max_retries {
+		self.handed_off = true;
+
+		if self.retries >= self.context.max_retries {
+			self.finished_with = Some(ObserverTerminalNotification::Error(error));
 			self.finish();
+			return;
 		}
+
+		dispatch_retry_operation(
+			&self.source,
+			&self.dispatch_state,
+			&mut self.destination,
+			&mut self.context,
+			self.retries,
+			Some(error),
+		);
 	}
 
 	#[inline]
 	fn complete(&mut self) {
+		if self.is_closed() {
+			return;
+		}
+		self.handed_off = true;
 		self.finished_with = Some(ObserverTerminalNotification::Complete);
 		self.finish();
 	}
@@ -152,11 +129,17 @@ where
 {
 	#[inline]
 	fn is_closed(&self) -> bool {
-		self.destination.is_closed()
+		self.handed_off
+			|| self.destination.is_closed()
+			|| self.context.outer_subscription.is_closed()
 	}
 
 	fn unsubscribe(&mut self) {
-		if self.caught_error.lock_ignore_poison().is_none() && self.finished_with.is_none() {
+		if !self.handed_off
+			&& self.context.caught_error.lock_ignore_poison().is_none()
+			&& self.finished_with.is_none()
+		{
+			self.handed_off = true;
 			self.finish();
 		}
 	}
