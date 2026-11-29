@@ -36,6 +36,11 @@ where
 #[derive(Component)]
 pub struct UnfinishedSubscription;
 
+/// Marker component keeping an unfinished subscription entity alive while
+/// `SubscribeCommand` retries remain pending.
+#[derive(Component)]
+pub(crate) struct PendingSubscribeRetry;
+
 impl<Out, OutError> Subscribe<Out, OutError>
 where
 	Out: Signal,

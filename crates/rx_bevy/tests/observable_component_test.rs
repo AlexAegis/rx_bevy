@@ -60,29 +60,33 @@ mod subscribe {
 		}
 
 		#[test]
-		fn should_despawn_reserved_subscription_when_no_observable_is_present() {
+		fn should_subscribe_on_retry_when_observable_component_is_inserted_on_next_frame() {
 			let destination = MockObserver::<usize>::default();
-
+			let notifications = destination.get_notification_collector();
 			let mut app = App::new();
-			app.init_resource::<Time<Virtual>>();
-			app.add_plugins((RxPlugin, RxSchedulerPlugin::<Update, Virtual>::default()));
+			app.init_resource::<Time<Virtual>>()
+				.add_plugins((RxPlugin, RxSchedulerPlugin::<Update, Virtual>::default()));
 
-			let not_an_observable = app.world_mut().spawn_empty().id();
+			let entity = app.world_mut().spawn_empty().id();
+			let sub_entity = app.world_mut().commands().subscribe(entity, destination);
+			app.update();
+			assert!(app.world().get_entity(sub_entity).is_ok());
 
-			let mut commands = app.world_mut().commands();
-			let subscription_entity = commands.subscribe(not_an_observable, destination);
-
+			let mut subject = PublishSubject::<usize>::default();
+			let component = subject.clone().into_component();
+			app.world_mut().entity_mut(entity).insert(component);
 			app.update();
 
 			assert!(
-				app.world().get_entity(subscription_entity).is_err(),
-				"unfinished subscription should be cleaned up in the same frame when it cannot attach",
+				app.world()
+					.entity(sub_entity)
+					.contains::<SubscriptionComponent>()
 			);
-
-			assert!(
-				app.world().get_entity(not_an_observable).is_ok(),
-				"The not_an_observable entity should still exist!"
-			);
+			subject.next(7);
+			let expected = [SubscriberNotification::Next(7)];
+			notifications
+				.lock()
+				.assert_notifications("retry", 0, expected, true);
 		}
 
 		#[test]
@@ -127,25 +131,17 @@ mod subscribe {
 		#[test]
 		fn it_should_automatically_despawn_the_reserved_subscription_entity() {
 			let destination = MockObserver::<usize>::default();
-
 			let mut app = App::new();
-			app.init_resource::<Time<Virtual>>();
-			app.add_plugins((RxPlugin, RxSchedulerPlugin::<Update, Virtual>::default()));
-
-			let not_an_observable_entity = app.world_mut().spawn_empty().id();
-
-			let mut commands = app.world_mut().commands();
-
-			let subscription_entity = commands.subscribe(not_an_observable_entity, destination);
-
+			app.set_error_handler(bevy_ecs::error::warn)
+				.init_resource::<Time<Virtual>>()
+				.add_plugins((RxPlugin, RxSchedulerPlugin::<Update, Virtual>::default()));
+			let entity = app.world_mut().spawn_empty().id();
+			let sub_entity = app.world_mut().commands().subscribe(entity, destination);
 			for _i in 0..=SUBSCRIBE_COMMAND_MAX_RETRIES {
 				app.update();
 			}
-
-			assert!(
-				app.world().get_entity(subscription_entity).is_err(),
-				"Entity should've been despawned!"
-			);
+			assert!(app.world().get_entity(sub_entity).is_err());
+			assert!(app.world().get_entity(entity).is_ok());
 		}
 	}
 }
