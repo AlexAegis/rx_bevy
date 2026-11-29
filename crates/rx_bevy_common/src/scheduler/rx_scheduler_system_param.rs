@@ -1,7 +1,7 @@
 use bevy_app::Last;
 use bevy_ecs::{
 	schedule::ScheduleLabel,
-	system::{ResMut, SystemParam},
+	system::{Res, SystemParam},
 };
 use bevy_time::Virtual;
 use rx_core_common::{SchedulerHandle, WorkExecutor};
@@ -21,7 +21,7 @@ where
 	S: ScheduleLabel,
 	C: Clock,
 {
-	executor: ResMut<'w, RxBevyExecutor<S, C>>,
+	executor: Res<'w, RxBevyExecutor<S, C>>,
 }
 
 impl<'w, S, C> RxSchedule<'w, S, C>

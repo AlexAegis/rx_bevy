@@ -49,17 +49,16 @@ fn subscription_satellite_of_on_remove(
 	mut deferred_world: DeferredWorld,
 	hook_context: HookContext,
 ) {
-	let subscription_satellite =
-		deferred_world.get_mut::<SubscriptionComponent>(hook_context.entity);
-
-	subscription_satellite
-		.expect("required component to exist")
-		.unsubscribe();
+	if let Some(mut subscription_satellite) =
+		deferred_world.get_mut::<SubscriptionComponent>(hook_context.entity)
+	{
+		subscription_satellite.unsubscribe();
+	}
 
 	deferred_world
 		.commands()
 		.entity(hook_context.entity)
-		.remove::<SubscriptionComponent>();
+		.try_remove::<SubscriptionComponent>();
 }
 
 #[derive(Component, Deref)]
