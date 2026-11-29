@@ -74,7 +74,7 @@ fn should_push_a_complete_notification_with_the_complete_fn() {
 }
 
 #[test]
-fn should_push_an_error_notification_with_the_error_fn() {
+fn should_store_an_error_notification_with_the_error_fn() {
 	let mut queue = NotificationQueue::<usize, &'static str>::default();
 	assert!(queue.is_waiting());
 
@@ -87,14 +87,13 @@ fn should_push_an_error_notification_with_the_error_fn() {
 		"the notification queue should not automatically unsubscribe"
 	);
 
-	assert_eq!(
-		queue.get_front(),
-		Some(&SubscriberNotification::Error(error))
-	);
+	assert_eq!(queue.get_front(), None);
+	assert_eq!(queue.take_error(), Some(error));
+	assert_eq!(queue.take_error(), None);
 }
 
 #[test]
-fn should_push_an_error_notification_with_the_unsubscribe_fn() {
+fn should_push_an_unsubscribe_notification_with_the_unsubscribe_fn() {
 	let mut queue = NotificationQueue::<usize, &'static str>::default();
 	assert!(queue.is_waiting());
 	queue.unsubscribe();
@@ -105,6 +104,93 @@ fn should_push_an_error_notification_with_the_unsubscribe_fn() {
 		queue.get_front(),
 		Some(&SubscriberNotification::Unsubscribe)
 	);
+}
+
+#[test]
+fn should_not_mark_completed_before_queued_nexts_are_popped_when_using_complete_fn() {
+	let mut queue = NotificationQueue::<usize, &'static str>::default();
+	queue.push(SubscriberNotification::Next(1));
+	queue.complete();
+
+	assert!(!queue.is_completed());
+	assert!(!queue.is_closed());
+	assert_eq!(queue.pop_next_if_in_front(), Some(1));
+	assert!(queue.is_completed());
+	assert!(!queue.is_unsubscribed());
+}
+
+#[test]
+fn should_not_mark_unsubscribed_before_queued_nexts_are_popped_when_using_unsubscribe_fn() {
+	let mut queue = NotificationQueue::<usize, &'static str>::default();
+	queue.push(SubscriberNotification::Next(1));
+	queue.unsubscribe();
+
+	assert!(!queue.is_unsubscribed());
+	assert!(!queue.is_closed());
+	assert_eq!(queue.pop_next_if_in_front(), Some(1));
+	assert!(queue.is_unsubscribed());
+}
+
+#[test]
+fn should_expose_unsubscribe_after_complete_at_front() {
+	let mut queue = NotificationQueue::<usize, &'static str>::default();
+	queue.push(SubscriberNotification::Next(1));
+	queue.complete();
+	queue.unsubscribe();
+
+	assert!(!queue.is_completed());
+	assert!(!queue.is_unsubscribed());
+	assert_eq!(queue.pop_next_if_in_front(), Some(1));
+	assert!(queue.is_completed());
+	assert!(queue.is_unsubscribed());
+
+	let mut empty_queue = NotificationQueue::<usize, &'static str>::default();
+	empty_queue.complete();
+	assert!(empty_queue.is_completed());
+	assert!(!empty_queue.is_unsubscribed());
+	empty_queue.unsubscribe();
+	assert!(empty_queue.is_completed());
+	assert!(empty_queue.is_unsubscribed());
+}
+
+#[test]
+fn should_ignore_next_when_max_queue_length_is_zero() {
+	for overflow_behavior in [
+		QueueOverflowBehavior::DropOldest,
+		QueueOverflowBehavior::IgnoreNext,
+	] {
+		let mut queue = NotificationQueue::<usize, &'static str>::new(QueueOverflowOptions {
+			max_queue_length: 0,
+			overflow_behavior,
+		});
+		queue.push(SubscriberNotification::Next(1));
+		assert_eq!(queue.len(), 0);
+		assert_eq!(queue.count_nexts(), 0);
+		assert!(queue.is_waiting());
+		assert_eq!(queue.pop_next_if_in_front(), None);
+
+		queue.complete();
+		assert!(queue.is_completed());
+	}
+}
+
+#[test]
+fn should_ignore_error_after_complete_and_keep_first_error_only() {
+	let mut completed_queue = NotificationQueue::<usize, &'static str>::default();
+	completed_queue.complete();
+	completed_queue.error("late");
+
+	assert!(completed_queue.is_completed());
+	assert!(!completed_queue.is_errored());
+	assert_eq!(completed_queue.take_error(), None);
+
+	let mut errored_queue = NotificationQueue::<usize, &'static str>::default();
+	errored_queue.error("first");
+	errored_queue.error("second");
+
+	assert!(errored_queue.is_errored());
+	assert_eq!(errored_queue.take_error(), Some("first"));
+	assert_eq!(errored_queue.take_error(), None);
 }
 
 mod overflow_behavior_drop_oldest {

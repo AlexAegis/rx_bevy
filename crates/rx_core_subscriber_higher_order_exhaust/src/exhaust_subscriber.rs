@@ -86,7 +86,13 @@ where
 				},
 			));
 
-			if !subscription.is_closed() {
+			if self.is_closed() {
+				if !subscription.is_closed() {
+					let mut subscription = subscription;
+					subscription.unsubscribe();
+				}
+				self.unsubscribe();
+			} else if !subscription.is_closed() {
 				self.inner_subscription =
 					Some(SubscriptionData::new_with_teardown(subscription.into()));
 			}
@@ -124,16 +130,17 @@ where
 {
 	#[inline]
 	fn is_closed(&self) -> bool {
-		self.outer_teardown.is_closed()
+		self.outer_teardown.is_closed() || self.shared_destination.is_closed()
 	}
 
 	fn unsubscribe(&mut self) {
-		if !self.is_closed() {
-			if let Some(subscription_handle) = &mut self.inner_subscription {
-				subscription_handle.unsubscribe();
-			};
-
+		if let Some(mut subscription_handle) = self.inner_subscription.take() {
+			subscription_handle.unsubscribe();
+		}
+		if !self.outer_teardown.is_closed() {
 			self.outer_teardown.unsubscribe();
+		}
+		if !self.shared_destination.is_closed() {
 			self.shared_destination.unsubscribe();
 		}
 	}

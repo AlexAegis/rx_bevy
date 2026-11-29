@@ -3,7 +3,7 @@ use std::{iter::Peekable, marker::PhantomData};
 use rx_core_common::{
 	Never, PhantomInvariant, RxObserver, Scheduler, SchedulerHandle,
 	SchedulerScheduleWorkExtension, SharedSubscriber, Signal, Subscriber, SubscriptionLike,
-	WorkCancellationId, WorkResult,
+	Teardown, WorkCancellationId, WorkResult,
 };
 use rx_core_macro_subscription_derive::RxSubscription;
 
@@ -43,21 +43,19 @@ where
 	Iterator: IntoIterator,
 	Iterator::Item: Signal,
 	Iterator::IntoIter: 'static + Send + Sync,
-	S: Scheduler,
+	S: 'static + Scheduler,
 {
 	pub fn new(
-		destination: Destination,
+		mut destination: Destination,
 		iterator: Iterator::IntoIter,
 		options: OnTickObservableOptions,
 		scheduler: SchedulerHandle<S>,
 	) -> Self {
-		let scheduler_clone = scheduler.clone();
 		let mut peekable_iterator = iterator.peekable();
-		let mut destination = SharedSubscriber::new(destination);
 
-		if options.emit_at_every_nth_tick == 0 {
+		if options.emit_at_every_nth_tick == 0 || destination.is_closed() {
 			return OnTickIteratorSubscription {
-				destination,
+				destination: SharedSubscriber::new(destination),
 				owner_id: None,
 				scheduler,
 				_phantom_data: PhantomData,
@@ -70,9 +68,33 @@ where
 			destination.next(next);
 		}
 
-		let owner_id = {
-			let mut scheduler = scheduler_clone.lock();
-			let owner_id = scheduler.generate_cancellation_id();
+		if peekable_iterator.peek().is_none() {
+			if !destination.is_closed() {
+				destination.complete();
+			}
+			return OnTickIteratorSubscription {
+				destination: SharedSubscriber::new(destination),
+				owner_id: None,
+				scheduler,
+				_phantom_data: PhantomData,
+			};
+		}
+
+		if destination.is_closed() {
+			return OnTickIteratorSubscription {
+				destination: SharedSubscriber::new(destination),
+				owner_id: None,
+				scheduler,
+				_phantom_data: PhantomData,
+			};
+		}
+
+		let owner_id = scheduler.lock().generate_cancellation_id();
+		destination.add_teardown(Teardown::new_work_cancellation(owner_id, scheduler.clone()));
+		let destination = SharedSubscriber::new(destination);
+
+		{
+			let mut scheduler_lock = scheduler.lock();
 
 			let mut state = OnTickIteratorState::<Destination, Iterator> {
 				observed_ticks: 0,
@@ -81,27 +103,32 @@ where
 				destination: destination.clone(),
 			};
 
-			scheduler.schedule_continuous_work(
+			scheduler_lock.schedule_continuous_work(
 				move |_, _context| {
 					state.observed_ticks += 1;
 
-					let mut destination = state.destination.lock();
-					if destination.is_closed() {
+					if state.destination.is_closed() {
 						return WorkResult::Done;
 					}
 
 					if state
 						.observed_ticks
 						.is_multiple_of(state.emit_at_every_nth_tick)
-						&& let Some(value) = state.peekable_iterator.next()
 					{
 						state.observed_ticks = 0;
-						destination.next(value);
-						if state.peekable_iterator.peek().is_none() {
-							destination.complete();
-							WorkResult::Done
+						if let Some(value) = state.peekable_iterator.next() {
+							state.destination.next(value);
+							if state.destination.is_closed() {
+								WorkResult::Done
+							} else if state.peekable_iterator.peek().is_none() {
+								state.destination.complete();
+								WorkResult::Done
+							} else {
+								WorkResult::Pending
+							}
 						} else {
-							WorkResult::Pending
+							state.destination.complete();
+							WorkResult::Done
 						}
 					} else {
 						WorkResult::Pending
@@ -109,9 +136,7 @@ where
 				},
 				owner_id,
 			);
-
-			owner_id
-		};
+		}
 
 		OnTickIteratorSubscription {
 			destination,
@@ -135,7 +160,7 @@ where
 	}
 
 	fn unsubscribe(&mut self) {
-		if let Some(owner_id) = self.owner_id {
+		if let Some(owner_id) = self.owner_id.take() {
 			self.scheduler.lock().cancel(owner_id);
 		}
 		self.destination.unsubscribe();

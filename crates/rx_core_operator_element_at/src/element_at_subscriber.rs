@@ -71,7 +71,9 @@ where
 
 		if self.nexts_observed == self.index {
 			self.destination.next(next);
-			self.destination.complete();
+			if !self.destination.is_closed() {
+				self.destination.complete();
+			}
 			self.closed.close();
 			return;
 		}
@@ -96,7 +98,9 @@ where
 		}
 		if let Some(default_value) = self.default_value.as_ref() {
 			self.destination.next(default_value.provide());
-			self.destination.complete();
+			if !self.destination.is_closed() {
+				self.destination.complete();
+			}
 			self.closed.close();
 		} else {
 			self.destination

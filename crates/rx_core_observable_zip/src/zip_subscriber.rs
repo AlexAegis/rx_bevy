@@ -76,9 +76,8 @@ where
 
 	fn try_complete(&mut self) {
 		if !self.destination.is_closed()
-			&& ((self.o1_queue.is_completed() && self.o2_queue.is_completed())
-				|| (self.o1_queue.is_completed() && self.o2_queue.is_empty())
-				|| (self.o1_queue.is_empty() && self.o2_queue.is_completed()))
+			&& ((self.o1_queue.is_completed() && !self.o1_queue.has_next())
+				|| (self.o2_queue.is_completed() && !self.o2_queue.has_next()))
 		{
 			self.destination.complete();
 		}
@@ -86,9 +85,8 @@ where
 
 	fn try_unsubscribe(&mut self) {
 		if !self.destination.is_closed()
-			&& ((self.o1_queue.is_closed() && self.o2_queue.is_closed())
-				|| (self.o1_queue.is_empty() && self.o2_queue.is_closed())
-				|| (self.o1_queue.is_closed() && self.o2_queue.is_empty()))
+			&& ((self.o1_queue.is_closed() && !self.o1_queue.has_next())
+				|| (self.o2_queue.is_closed() && !self.o2_queue.has_next()))
 		{
 			self.destination.unsubscribe();
 		}
@@ -106,6 +104,10 @@ where
 	O2::OutError: Into<Destination::InError>,
 {
 	fn next(&mut self, next: Self::In) {
+		if self.is_closed() {
+			return;
+		}
+
 		let either_was_next = match next {
 			EitherObservableNotification2::O1(notification) => {
 				let is_next = matches!(notification, SubscriberNotification::Next(_));
@@ -120,7 +122,9 @@ where
 		};
 
 		if let Some(error) = self.take_either_error() {
-			self.destination.error(error);
+			if !self.is_closed() {
+				self.destination.error(error);
+			}
 			return;
 		}
 

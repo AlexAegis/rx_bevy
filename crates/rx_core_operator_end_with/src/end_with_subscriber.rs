@@ -49,6 +49,8 @@ where
 		if let Some(last) = self.end_with.take() {
 			self.destination.next(last);
 		}
-		self.destination.complete();
+		if !self.destination.is_closed() {
+			self.destination.complete();
+		}
 	}
 }

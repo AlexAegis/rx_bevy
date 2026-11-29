@@ -78,7 +78,9 @@ where
 				self.destination.next(next);
 			}
 
-			self.destination.complete();
+			if !self.destination.is_closed() {
+				self.destination.complete();
+			}
 		}
 	}
 
@@ -101,6 +103,10 @@ where
 	O2::OutError: Into<Destination::InError>,
 {
 	fn next(&mut self, next: Self::In) {
+		if self.is_closed() {
+			return;
+		}
+
 		match next {
 			EitherObservableNotification2::O1(notification) => {
 				if !self
@@ -121,7 +127,9 @@ where
 		};
 
 		if let Some(error) = self.take_either_error() {
-			self.destination.error(error);
+			if !self.is_closed() {
+				self.destination.error(error);
+			}
 			return;
 		}
 

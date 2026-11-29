@@ -1,4 +1,6 @@
-use rx_core_common::{Never, Observable, RxObserver, Signal, Subscriber, UpgradeableObserver};
+use rx_core_common::{
+	Never, Observable, RxObserver, Signal, Subscriber, SubscriptionLike, UpgradeableObserver,
+};
 use rx_core_macro_observable_derive::RxObservable;
 use rx_core_subscription_inert::InertSubscription;
 
@@ -42,8 +44,12 @@ where
 			'static + UpgradeableObserver<In = Self::Out, InError = Self::OutError> + Send + Sync,
 	{
 		let mut destination = observer.upgrade();
-		destination.next(self.value.clone());
-		destination.complete();
+		if !destination.is_closed() {
+			destination.next(self.value.clone());
+		}
+		if !destination.is_closed() {
+			destination.complete();
+		}
 		InertSubscription::new(destination)
 	}
 }

@@ -1,5 +1,7 @@
-use rx_core_common::{ObserverSubscriber, RxObserver, SharedSubscriber, Subscriber};
+use rx_core_common::{RxObserver, Subscriber};
 use rx_core_macro_subscriber_derive::RxSubscriber;
+
+use crate::SharedTapDestination;
 
 #[derive(RxSubscriber)]
 #[rx_in(Destination::In)]
@@ -14,7 +16,7 @@ where
 {
 	#[destination]
 	destination: Destination,
-	tap_destination: SharedSubscriber<ObserverSubscriber<TapDestination>>,
+	tap_destination: SharedTapDestination<TapDestination>,
 }
 
 impl<TapDestination, Destination> TapSubscriber<TapDestination, Destination>
@@ -25,7 +27,7 @@ where
 {
 	pub fn new(
 		destination: Destination,
-		tap_destination: SharedSubscriber<ObserverSubscriber<TapDestination>>,
+		tap_destination: SharedTapDestination<TapDestination>,
 	) -> Self {
 		Self {
 			destination,
@@ -44,19 +46,34 @@ where
 {
 	#[inline]
 	fn next(&mut self, next: Self::In) {
+		if self.destination.is_closed() {
+			return;
+		}
 		self.tap_destination.next(next.clone());
-		self.destination.next(next);
+		if !self.destination.is_closed() {
+			self.destination.next(next);
+		}
 	}
 
 	#[inline]
 	fn error(&mut self, error: Self::InError) {
+		if self.destination.is_closed() {
+			return;
+		}
 		self.tap_destination.error(error.clone());
-		self.destination.error(error);
+		if !self.destination.is_closed() {
+			self.destination.error(error);
+		}
 	}
 
 	#[inline]
 	fn complete(&mut self) {
+		if self.destination.is_closed() {
+			return;
+		}
 		self.tap_destination.complete();
-		self.destination.complete();
+		if !self.destination.is_closed() {
+			self.destination.complete();
+		}
 	}
 }

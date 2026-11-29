@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use rx_core_common::{
 	PhantomInvariant, RxObserver, Scheduler, SchedulerHandle, SchedulerScheduleWorkExtension,
-	SharedSubscriber, Signal, Subscriber, SubscriptionLike, WorkCancellationId,
+	SharedSubscriber, Signal, Subscriber, SubscriptionLike, Teardown, WorkCancellationId,
 	WorkContextProvider, WorkResult,
 };
 use rx_core_macro_subscriber_derive::RxSubscriber;
@@ -31,7 +31,7 @@ where
 	shared_destination: SharedSubscriber<Destination>,
 	state: Arc<Mutex<FallbackWhenSilentSubscriberState<In>>>,
 	scheduler_handle: SchedulerHandle<S>,
-	cancellation_id: WorkCancellationId,
+	cancellation_id: Option<WorkCancellationId>,
 	_phantom_data: PhantomInvariant<(In, InError, Fallback)>,
 }
 
@@ -45,47 +45,69 @@ where
 		+ Send
 		+ Sync,
 	Destination: 'static + Subscriber<In = In, InError = InError>,
-	S: Scheduler,
+	S: 'static + Scheduler,
 {
 	pub fn new(
-		destination: Destination,
+		mut destination: Destination,
 		fallback: Fallback,
 		scheduler_handle: SchedulerHandle<S>,
 	) -> Self {
-		let shared_destination = SharedSubscriber::new(destination);
 		let state = Arc::new(Mutex::new(FallbackWhenSilentSubscriberState {
 			next_observed_this_tick: None,
 		}));
 
-		let scheduler_clone = scheduler_handle.clone();
+		if destination.is_closed() {
+			return Self {
+				shared_destination: SharedSubscriber::new(destination),
+				state,
+				scheduler_handle,
+				cancellation_id: None,
+				_phantom_data: PhantomData,
+			};
+		}
 
-		let mut scheduler = scheduler_handle.lock();
-		let cancellation_id = scheduler.generate_cancellation_id();
-
-		let shared_state_clone = state.clone();
-		let mut shared_destination_clone = shared_destination.clone();
-		let mut index = 0;
-		scheduler.schedule_continuous_work(
-			move |tick, context| {
-				let observed_next = {
-					let mut state = shared_state_clone.lock().unwrap_or_else(|a| a.into_inner());
-					state.next_observed_this_tick.take()
-				};
-
-				let next = observed_next.unwrap_or_else(|| fallback(tick, context, index));
-				index += 1;
-				shared_destination_clone.next(next);
-
-				WorkResult::Pending
-			},
+		let cancellation_id = scheduler_handle.lock().generate_cancellation_id();
+		destination.add_teardown(Teardown::new_work_cancellation(
 			cancellation_id,
-		);
+			scheduler_handle.clone(),
+		));
+		let shared_destination = SharedSubscriber::new(destination);
+
+		{
+			let shared_state_clone = state.clone();
+			let mut shared_destination_clone = shared_destination.clone();
+			let mut index = 0;
+			scheduler_handle.lock().schedule_continuous_work(
+				move |tick, context| {
+					if shared_destination_clone.is_closed() {
+						return WorkResult::Done;
+					}
+
+					let observed_next = {
+						let mut state =
+							shared_state_clone.lock().unwrap_or_else(|a| a.into_inner());
+						state.next_observed_this_tick.take()
+					};
+
+					let next = observed_next.unwrap_or_else(|| fallback(tick, context, index));
+					index += 1;
+					shared_destination_clone.next(next);
+
+					if shared_destination_clone.is_closed() {
+						WorkResult::Done
+					} else {
+						WorkResult::Pending
+					}
+				},
+				cancellation_id,
+			);
+		}
 
 		Self {
 			shared_destination,
 			state,
-			scheduler_handle: scheduler_clone,
-			cancellation_id,
+			scheduler_handle,
+			cancellation_id: Some(cancellation_id),
 			_phantom_data: PhantomData,
 		}
 	}
@@ -143,7 +165,9 @@ where
 	}
 
 	fn unsubscribe(&mut self) {
-		self.scheduler_handle.lock().cancel(self.cancellation_id);
+		if let Some(cancellation_id) = self.cancellation_id.take() {
+			self.scheduler_handle.lock().cancel(cancellation_id);
+		}
 		self.shared_destination.unsubscribe();
 	}
 }

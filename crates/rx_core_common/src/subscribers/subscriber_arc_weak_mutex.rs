@@ -2,15 +2,15 @@ use std::sync::{Mutex, Weak};
 
 use crate::{
 	Observable, ObservableOutput, ObserverInput, ObserverUpgradesToSelf, OptionSubscription,
-	PrimaryCategorySubscriber, RxObserver, SharedDestination, Subscriber, SubscriptionLike,
-	Teardown, TeardownCollection, WithPrimaryCategory,
+	RxObserver, SharedDestination, Subscriber, SubscriptionLike, Teardown, TeardownCollection,
+	WithPrimaryCategory,
 };
 
 impl<Destination> WithPrimaryCategory for Weak<Mutex<Destination>>
 where
 	Destination: ?Sized + WithPrimaryCategory,
 {
-	type PrimaryCategory = PrimaryCategorySubscriber;
+	type PrimaryCategory = Destination::PrimaryCategory;
 }
 
 impl<Destination> ObserverUpgradesToSelf for Weak<Mutex<Destination>> where
@@ -172,9 +172,12 @@ where
 			+ Send
 			+ Sync,
 	{
-		let destination = destination.upgrade();
+		let mut destination = destination.upgrade();
 
 		let Some(upgraded) = self.upgrade() else {
+			if !destination.is_closed() {
+				destination.unsubscribe();
+			}
 			return OptionSubscription::new(None);
 		};
 
