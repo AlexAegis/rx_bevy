@@ -54,7 +54,7 @@ mod connector_publish_subject {
 		source.next(1);
 
 		notification_collector.lock().assert_notifications(
-			"connectable - behavior_subject",
+			"connectable - publish_subject",
 			0,
 			[SubscriberNotification::Next(1)],
 			true,
@@ -91,7 +91,7 @@ mod connector_publish_subject {
 		source.next(3);
 
 		notification_collector.lock().assert_notifications(
-			"connectable - behavior_subject",
+			"connectable - publish_subject",
 			0,
 			[
 				SubscriberNotification::Next(1),
@@ -162,7 +162,7 @@ mod connector_replay_subject {
 		source.next(2);
 
 		notification_collector.lock().assert_notifications(
-			"connectable - behavior_subject",
+			"connectable - replay_subject",
 			0,
 			[SubscriberNotification::Next(2)],
 			true,
@@ -198,7 +198,7 @@ mod connector_replay_subject {
 		let _s = connectable_observable.subscribe(destination);
 
 		notification_collector.lock().assert_notifications(
-			"connectable - behavior_subject",
+			"connectable - replay_subject",
 			0,
 			[SubscriberNotification::Next(1)],
 			true,

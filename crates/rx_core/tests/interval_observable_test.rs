@@ -4,7 +4,7 @@ use rx_core::prelude::*;
 use rx_core_testing::{MockExecutor, prelude::*};
 
 #[test]
-fn should_emit_from_all_sources_when_any_of_them_nexts_with_default_options() {
+fn should_emit_sequential_numbers_at_default_interval() {
 	let mut executor = MockExecutor::new_with_logging();
 	let scheduler = executor.get_scheduler_handle();
 

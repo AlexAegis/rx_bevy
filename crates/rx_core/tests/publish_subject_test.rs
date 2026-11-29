@@ -4,7 +4,7 @@ use rx_core::prelude::*;
 use rx_core_testing::prelude::*;
 
 #[test]
-fn should_forward_values_to_multiple_active_listeners_after_completion() {
+fn should_forward_values_and_completion_to_multiple_active_listeners() {
 	let destination_1 = MockObserver::default();
 	let notification_collector_1 = destination_1.get_notification_collector();
 

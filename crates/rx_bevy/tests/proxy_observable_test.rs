@@ -72,7 +72,7 @@ mod when_used_directly {
 	use super::*;
 
 	#[test]
-	fn should_observe_key_presses_and_emit_them_as_signals() {
+	fn should_proxy_target_observable_and_emit_its_signals() {
 		let mut app = App::new();
 		app.init_resource::<Time<Virtual>>();
 		app.add_plugins((RxPlugin, RxSchedulerPlugin::<Update, Virtual>::default()));

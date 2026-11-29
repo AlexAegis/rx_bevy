@@ -196,7 +196,7 @@ mod after_primed {
 		subject_1.complete();
 
 		notification_collector_1.lock().assert_notifications(
-			"publish_subject destination",
+			"combine_latest",
 			0,
 			[SubscriberNotification::Next((1, "hello"))],
 			true,
@@ -205,7 +205,7 @@ mod after_primed {
 		subject_2.complete();
 
 		notification_collector_1.lock().assert_notifications(
-			"publish_subject destination",
+			"combine_latest",
 			1,
 			[SubscriberNotification::Complete],
 			true,

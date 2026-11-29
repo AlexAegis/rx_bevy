@@ -186,7 +186,7 @@ fn should_skip_scheduled_next_when_downstream_closes_before_tick() {
 	shared_destination_unsubscribe.unsubscribe();
 
 	notification_collector.lock().assert_notifications(
-		"observe_on",
+		"delay",
 		0,
 		[SubscriberNotification::Unsubscribe],
 		true,

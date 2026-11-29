@@ -35,7 +35,7 @@ fn signals_should_reach_the_resource_destination_and_close_on_error() {
 			scheduler_handle,
 		)
 		.upgrade();
-	let tracked_teardown = destination.add_tracked_teardown("entity_destination");
+	let tracked_teardown = destination.add_tracked_teardown("resource_destination");
 	destination.next(1);
 	destination.next(2);
 	destination.error(MockError);
@@ -48,7 +48,7 @@ fn signals_should_reach_the_resource_destination_and_close_on_error() {
 		.notifications
 		.lock()
 		.assert_notifications(
-			"entity_destination_error",
+			"resource_destination_error",
 			0,
 			[
 				SubscriberNotification::Next(1),
@@ -84,7 +84,7 @@ fn signals_should_reach_the_resource_destination_and_close_on_complete() {
 			scheduler_handle,
 		)
 		.upgrade();
-	let tracked_teardown = destination.add_tracked_teardown("entity_destination");
+	let tracked_teardown = destination.add_tracked_teardown("resource_destination");
 	destination.next(1);
 	destination.next(2);
 	destination.complete();
@@ -97,7 +97,7 @@ fn signals_should_reach_the_resource_destination_and_close_on_complete() {
 		.notifications
 		.lock()
 		.assert_notifications(
-			"entity_destination_error",
+			"resource_destination_complete",
 			0,
 			[
 				SubscriberNotification::Next(1),
@@ -133,7 +133,7 @@ fn signals_should_reach_the_resource_destination_and_close_on_unsubscribe() {
 			scheduler_handle,
 		)
 		.upgrade();
-	let tracked_teardown = destination.add_tracked_teardown("entity_destination");
+	let tracked_teardown = destination.add_tracked_teardown("resource_destination");
 	destination.next(1);
 	destination.next(2);
 	destination.unsubscribe();
@@ -146,7 +146,7 @@ fn signals_should_reach_the_resource_destination_and_close_on_unsubscribe() {
 		.notifications
 		.lock()
 		.assert_notifications(
-			"entity_destination_error",
+			"resource_destination_unsubscribe",
 			0,
 			[
 				SubscriberNotification::Next(1),
