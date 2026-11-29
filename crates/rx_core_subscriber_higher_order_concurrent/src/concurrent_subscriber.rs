@@ -15,6 +15,49 @@ use slab::Slab;
 
 use crate::concurrent_subscriber_queue::ConcurrentSubscriberQueue;
 
+#[derive(Default)]
+pub(crate) struct InnerSubscriptions {
+	next_token: u64,
+	slab: Slab<(u64, SubscriptionData)>,
+}
+
+impl InnerSubscriptions {
+	fn insert_placeholder(&mut self) -> (usize, u64) {
+		let token = self.next_token;
+		self.next_token = self.next_token.wrapping_add(1);
+		let entry = self.slab.vacant_entry();
+		let key = entry.key();
+		entry.insert((token, SubscriptionData::default()));
+		(key, token)
+	}
+
+	fn remove_matching(&mut self, key: usize, token: u64) -> Option<SubscriptionData> {
+		if self
+			.slab
+			.get(key)
+			.is_some_and(|(entry_token, _)| *entry_token == token)
+		{
+			Some(self.slab.remove(key).1)
+		} else {
+			None
+		}
+	}
+
+	fn get_matching_mut(&mut self, key: usize, token: u64) -> Option<&mut SubscriptionData> {
+		self.slab
+			.get_mut(key)
+			.filter(|(entry_token, _)| *entry_token == token)
+			.map(|(_, subscription)| subscription)
+	}
+
+	fn drain_subscriptions(&mut self) -> Vec<SubscriptionData> {
+		self.slab
+			.drain()
+			.map(|(_, subscription)| subscription)
+			.collect()
+	}
+}
+
 #[derive(RxSubscriber)]
 #[rx_in(InnerObservable)]
 #[rx_in_error(InnerObservable::OutError)]
@@ -26,7 +69,7 @@ where
 	outer_teardown: SharedSubscription,
 	shared_destination: SharedSubscriber<Destination>,
 	state: Arc<Mutex<HigherOrderSubscriberState<ConcurrentSubscriberQueue<InnerObservable>>>>,
-	inner_subscriptions: Arc<Mutex<Slab<SubscriptionData>>>,
+	inner_subscriptions: Arc<Mutex<InnerSubscriptions>>,
 	concurrency_limit: NonZero<usize>,
 	_phantom_data: PhantomInvariant<InnerObservable>,
 }
@@ -38,25 +81,33 @@ where
 {
 	pub fn new(destination: Destination, concurrency_limit: NonZero<usize>) -> Self {
 		let mut shared_destination = SharedSubscriber::new(destination);
-		let state = Arc::new(Mutex::new(HigherOrderSubscriberState::default()));
-		let inner_subscriptions = Arc::new(Mutex::new(Slab::<SubscriptionData>::new()));
+		let state = Arc::new(Mutex::new(HigherOrderSubscriberState::<
+			ConcurrentSubscriberQueue<InnerObservable>,
+		>::default()));
+		let inner_subscriptions = Arc::new(Mutex::new(InnerSubscriptions::default()));
 		let mut outer_teardown = SharedSubscription::default();
 
 		let inner_subscriptions_on_unsubscribe = inner_subscriptions.clone();
 		let state_on_unsubscribe = state.clone();
 
 		outer_teardown.add_fn(move || {
+			let queued_observables: Vec<_> = {
+				let mut state = state_on_unsubscribe.lock_ignore_poison();
+				state
+					.downstream_subscriber_state
+					.unsubscribe_if_not_already();
+				state.upstream_subscriber_state.unsubscribe_if_not_already();
+				state.state.queue.drain(..).collect()
+			};
+			drop(queued_observables);
+
 			let inner_subscriptions = inner_subscriptions_on_unsubscribe
 				.lock_ignore_poison()
-				.drain()
-				.collect::<Vec<_>>();
+				.drain_subscriptions();
 
 			for mut inner_subscription in inner_subscriptions {
 				inner_subscription.unsubscribe();
 			}
-
-			let mut state = state_on_unsubscribe.lock_ignore_poison();
-			state.upstream_subscriber_state.unsubscribe_if_not_already();
 		});
 
 		shared_destination.add(outer_teardown.clone());
@@ -72,38 +123,70 @@ where
 	}
 }
 
-pub(crate) fn subscribe_to_next_in_queue<InnerObservable, Destination>(
-	state: Arc<Mutex<HigherOrderSubscriberState<ConcurrentSubscriberQueue<InnerObservable>>>>,
-	inner_subscriptions: Arc<Mutex<Slab<SubscriptionData>>>,
-	shared_destination: SharedSubscriber<Destination>,
-	outer_teardown: SharedSubscription,
-	concurrency_limit: NonZero<usize>,
-) where
+fn is_downstream_closed<InnerObservable, Destination>(
+	state_lock: &HigherOrderSubscriberState<ConcurrentSubscriberQueue<InnerObservable>>,
+	shared_destination: &SharedSubscriber<Destination>,
+	outer_teardown: &SharedSubscription,
+) -> bool
+where
 	InnerObservable: Observable<Out = Destination::In, OutError = Destination::InError> + Signal,
 	Destination: 'static + Subscriber,
 {
-	let mut state_lock = state.lock_ignore_poison();
+	state_lock.downstream_subscriber_state.is_closed()
+		|| shared_destination.is_closed()
+		|| outer_teardown.is_closed()
+}
 
-	if let Some(next) = state_lock.state.queue.pop_front() {
-		state_lock.non_completed_subscriptions += 1;
-		state_lock.non_unsubscribed_subscriptions += 1;
-		drop(state_lock);
+pub(crate) fn try_subscribe_next_in_queue<InnerObservable, Destination>(
+	state: &Arc<Mutex<HigherOrderSubscriberState<ConcurrentSubscriberQueue<InnerObservable>>>>,
+	inner_subscriptions: &Arc<Mutex<InnerSubscriptions>>,
+	shared_destination: &SharedSubscriber<Destination>,
+	outer_teardown: &SharedSubscription,
+	concurrency_limit: NonZero<usize>,
+	allow_completing_slot: bool,
+) -> bool
+where
+	InnerObservable: Observable<Out = Destination::In, OutError = Destination::InError> + Signal,
+	Destination: 'static + Subscriber,
+{
+	let next = {
+		let mut state_lock = state.lock_ignore_poison();
+		let limit = usize::from(concurrency_limit);
+		let at_capacity = if allow_completing_slot {
+			state_lock.non_completed_subscriptions > limit
+		} else {
+			state_lock.non_completed_subscriptions >= limit
+		};
+		if is_downstream_closed(&state_lock, shared_destination, outer_teardown) || at_capacity {
+			None
+		} else if let Some(next) = state_lock.state.queue.pop_front() {
+			state_lock.non_completed_subscriptions += 1;
+			state_lock.non_unsubscribed_subscriptions += 1;
+			Some(next)
+		} else {
+			None
+		}
+	};
 
+	if let Some(next) = next {
 		create_inner_subscription(
 			next,
 			state.clone(),
-			inner_subscriptions,
-			shared_destination,
-			outer_teardown,
+			inner_subscriptions.clone(),
+			shared_destination.clone(),
+			outer_teardown.clone(),
 			concurrency_limit,
 		);
+		true
+	} else {
+		false
 	}
 }
 
 pub(crate) fn create_inner_subscription<InnerObservable, Destination>(
 	mut next_observable: InnerObservable,
 	state: Arc<Mutex<HigherOrderSubscriberState<ConcurrentSubscriberQueue<InnerObservable>>>>,
-	inner_subscriptions: Arc<Mutex<Slab<SubscriptionData>>>,
+	inner_subscriptions: Arc<Mutex<InnerSubscriptions>>,
 	shared_destination: SharedSubscriber<Destination>,
 	outer_teardown: SharedSubscription,
 	concurrency_limit: NonZero<usize>,
@@ -111,13 +194,27 @@ pub(crate) fn create_inner_subscription<InnerObservable, Destination>(
 	InnerObservable: Observable<Out = Destination::In, OutError = Destination::InError> + Signal,
 	Destination: 'static + Subscriber,
 {
-	let key = {
-		let mut slab = inner_subscriptions.lock_ignore_poison();
-		let entry = slab.vacant_entry();
-		let key = entry.key();
-		entry.insert(SubscriptionData::default());
-		key
-	};
+	let (key, token) = inner_subscriptions
+		.lock_ignore_poison()
+		.insert_placeholder();
+
+	if shared_destination.is_closed()
+		|| outer_teardown.is_closed()
+		|| state
+			.lock_ignore_poison()
+			.downstream_subscriber_state
+			.is_closed()
+	{
+		inner_subscriptions
+			.lock_ignore_poison()
+			.remove_matching(key, token);
+		let mut state_lock = state.lock_ignore_poison();
+		state_lock.non_completed_subscriptions =
+			state_lock.non_completed_subscriptions.saturating_sub(1);
+		state_lock.non_unsubscribed_subscriptions =
+			state_lock.non_unsubscribed_subscriptions.saturating_sub(1);
+		return;
+	}
 
 	let state_on_complete_clone = state.clone();
 	let shared_destination_on_complete_clone = shared_destination.clone();
@@ -125,7 +222,6 @@ pub(crate) fn create_inner_subscription<InnerObservable, Destination>(
 
 	let inner_subscriptions_clone = inner_subscriptions.clone();
 
-	let concurrency_limit_minus_one: usize = usize::from(concurrency_limit) - 1;
 	let outer_teardown_on_complete_clone = outer_teardown.clone();
 	let mut outer_teardown_on_unsubscribe = outer_teardown.clone();
 	let mut shared_destination_on_unsubscribe = shared_destination.clone();
@@ -135,39 +231,33 @@ pub(crate) fn create_inner_subscription<InnerObservable, Destination>(
 		shared_destination.clone(),
 		state.clone(),
 		move |_key| {
-			subscribe_to_next_in_queue(
-				state_on_complete_clone,
-				inner_subscriptions_on_complete_clone,
-				shared_destination_on_complete_clone,
-				outer_teardown_on_complete_clone.clone(),
+			try_subscribe_next_in_queue(
+				&state_on_complete_clone,
+				&inner_subscriptions_on_complete_clone,
+				&shared_destination_on_complete_clone,
+				&outer_teardown_on_complete_clone,
 				concurrency_limit,
+				true,
 			);
 		},
 		move |key| {
-			let no_more_subscribers_besides_this = {
-				let mut inner_subscriptions = inner_subscriptions.lock_ignore_poison();
-				inner_subscriptions.retain(|_k, s| !s.is_closed());
-				inner_subscriptions
-					.iter()
-					.filter(|(k, _)| *k != key)
-					.count()
-					== concurrency_limit_minus_one
-			};
-
-			if no_more_subscribers_besides_this
-				&& !state
-					.lock_ignore_poison()
-					.downstream_subscriber_state
-					.is_closed()
+			let removed_subscription = inner_subscriptions
+				.lock_ignore_poison()
+				.remove_matching(key, token);
+			if let Some(mut subscription) = removed_subscription
+				&& !subscription.is_closed()
 			{
-				subscribe_to_next_in_queue(
-					state.clone(),
-					inner_subscriptions.clone(),
-					shared_destination.clone(),
-					outer_teardown.clone(),
-					concurrency_limit,
-				);
+				subscription.unsubscribe();
 			}
+
+			while try_subscribe_next_in_queue(
+				&state,
+				&inner_subscriptions,
+				&shared_destination,
+				&outer_teardown,
+				concurrency_limit,
+				false,
+			) {}
 
 			let mut state_lock = state.lock_ignore_poison();
 			let can_unsubscribe = state_lock.can_downstream_unsubscribe();
@@ -183,15 +273,29 @@ pub(crate) fn create_inner_subscription<InnerObservable, Destination>(
 	));
 
 	if !next_subscription.is_closed() {
-		let mut slab = inner_subscriptions_clone.lock_ignore_poison();
-		if let Some(entry) = slab.get_mut(key) {
-			entry.add(next_subscription);
-		} else {
-			// The entry may have been removed by teardown; ensure the subscription is closed.
-			let mut orphan = next_subscription;
-			if !orphan.is_closed() {
-				orphan.unsubscribe();
+		let mut orphan = None;
+		{
+			let mut inner = inner_subscriptions_clone.lock_ignore_poison();
+			if let Some(entry) = inner.get_matching_mut(key, token) {
+				entry.add(next_subscription);
+			} else {
+				orphan = Some(next_subscription);
 			}
+		}
+
+		if let Some(mut orphan) = orphan
+			&& !orphan.is_closed()
+		{
+			orphan.unsubscribe();
+		}
+	} else {
+		let removed_subscription = inner_subscriptions_clone
+			.lock_ignore_poison()
+			.remove_matching(key, token);
+		if let Some(mut subscription) = removed_subscription
+			&& !subscription.is_closed()
+		{
+			subscription.unsubscribe();
 		}
 	}
 }
@@ -204,6 +308,11 @@ where
 	fn next(&mut self, next: Self::In) {
 		if !self.is_closed() {
 			let mut state = self.state.lock_ignore_poison();
+			if is_downstream_closed(&state, &self.shared_destination, &self.outer_teardown)
+				|| state.upstream_subscriber_state.is_closed()
+			{
+				return;
+			}
 
 			if state.non_completed_subscriptions < self.concurrency_limit.into() {
 				state.non_completed_subscriptions += 1;
@@ -274,3 +383,7 @@ where
 		self.outer_teardown.add_teardown(teardown);
 	}
 }
+
+#[cfg(test)]
+#[path = "concurrent_subscriber_tests.rs"]
+mod tests;
