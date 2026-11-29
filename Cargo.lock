@@ -7730,6 +7730,7 @@ dependencies = [
  "lazy_static",
  "regex",
  "thiserror 2.0.21",
+ "toml",
  "yaml-rust2",
 ]
 

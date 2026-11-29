@@ -10,22 +10,32 @@ use crate::{
 
 pub struct TransitiveFeature {
 	pub name: String,
+	pub export_module: String,
 	pub optional: bool,
 }
 
 lazy_static! {
 	static ref RX_CRATE_CATEGORY_TRANSITIVE_FEATURES: HashMap<RxCrateCategory, Vec<TransitiveFeature>> = {
 		let mut hash_map = HashMap::<RxCrateCategory, Vec<TransitiveFeature>>::new();
-		hash_map.insert(RxCrateCategory::Observable, vec![]);
+		hash_map.insert(
+			RxCrateCategory::Observable,
+			vec![TransitiveFeature {
+				name: "observable_fn".to_string(),
+				export_module: "observable_fn".to_string(),
+				optional: true,
+			}],
+		);
 		hash_map.insert(
 			RxCrateCategory::Operator,
 			vec![
 				TransitiveFeature {
 					name: "pipe".to_string(),
+					export_module: "extension_pipe".to_string(),
 					optional: false,
 				},
 				TransitiveFeature {
 					name: "compose".to_string(),
+					export_module: "extension_compose".to_string(),
 					optional: true,
 				},
 			],
@@ -41,14 +51,18 @@ lazy_static! {
 }
 
 impl RxCrateCategory {
-	pub fn transitive_features(&self) -> &Vec<TransitiveFeature> {
-		RX_CRATE_CATEGORY_TRANSITIVE_FEATURES.get(self).unwrap()
+	pub fn transitive_features(&self) -> &[TransitiveFeature] {
+		RX_CRATE_CATEGORY_TRANSITIVE_FEATURES
+			.get(self)
+			.map(Vec::as_slice)
+			.unwrap_or(&[])
 	}
 }
 
-struct RuleIgnores {
-	does_not_have_transitive_features: Vec<String>,
-	does_not_have_an_aggregator_feature: Vec<String>,
+#[derive(Default)]
+pub struct RuleIgnores {
+	pub does_not_have_transitive_features: Vec<String>,
+	pub does_not_have_an_aggregator_feature: Vec<String>,
 }
 
 pub fn lint_aggregator_package_features() -> Result<(), RxWorkspaceError> {
@@ -65,7 +79,7 @@ pub fn lint_aggregator_package_features() -> Result<(), RxWorkspaceError> {
 	let mut workspace_problems = WorkspaceProblems::default();
 
 	for rx_package in rx_workspace.rx_packages.values() {
-		let mut problem_problems = workspace_problems.scope(&rx_package.package.name);
+		let mut problem_problems = workspace_problems.scope(rx_package.package.name.as_str());
 		lint_rx_package(
 			rx_package,
 			&rule_ignores,
@@ -189,6 +203,15 @@ fn lint_rx_package_operator_has_transitive_feature_in_group(
 		return Ok(());
 	}
 
+	let crate_has_feature = package
+		.package
+		.features
+		.contains_key(&transitive_feature.name);
+
+	if transitive_feature.optional && !crate_has_feature {
+		return Ok(());
+	}
+
 	let transitive_feature_group = package
 		.aggregator
 		.package
@@ -198,15 +221,6 @@ fn lint_rx_package_operator_has_transitive_feature_in_group(
 			transitive_feature.name.clone(),
 			package.aggregator.package.name.to_string(),
 		))?;
-
-	let crate_has_feature = package
-		.package
-		.features
-		.contains_key(&transitive_feature.name);
-
-	if transitive_feature.optional && !crate_has_feature {
-		return Ok(());
-	};
 
 	if !crate_has_feature {
 		return Err(RxAggregatorLintProblem::DoesNotContainTransitiveFeature {
@@ -227,16 +241,17 @@ fn lint_rx_package_operator_has_transitive_feature_in_group(
 	Ok(())
 }
 
-fn lint_rx_package_has_lib_rs_entries(
+pub fn lint_rx_package_has_lib_rs_entries(
 	package: &RxPackage,
 	ignored_transitive: &[String],
-) -> Result<(), RxAggregatorLintProblem> {
-	// These crates are not part of the public api
+	transitive_features: &[TransitiveFeature],
+	package_problems: &mut WorkspaceProblemPackageScope,
+) {
 	if matches!(
 		package.category,
 		RxCrateCategory::Subscriber | RxCrateCategory::Subscription | RxCrateCategory::Macro
 	) {
-		return Ok(());
+		return;
 	}
 
 	let aggregator_crate_name = package.aggregator.package.name.to_string();
@@ -249,28 +264,28 @@ fn lint_rx_package_has_lib_rs_entries(
 	);
 
 	if !package.aggregator.lib_rs.contains(&category_entry) {
-		return Err(RxAggregatorLintProblem::LibRsExportMissing(
+		package_problems.add_problem(RxAggregatorLintProblem::LibRsExportMissing(
 			category_entry,
-			aggregator_crate_name,
+			aggregator_crate_name.clone(),
 		));
 	}
 
 	if !ignored_transitive.contains(&package.package.name) {
-		for transitive_feature in package.category.transitive_features() {
+		for transitive_feature in transitive_features {
 			let crate_has_feature = package
 				.package
 				.features
 				.contains_key(&transitive_feature.name);
 
 			if transitive_feature.optional && !crate_has_feature {
-				return Ok(());
-			};
+				continue;
+			}
 
 			let transitive_feature_entry = format!(
-				"#[cfg(feature = \"{}\")]\n\tpub use {}::extension_{}::*;",
+				"#[cfg(feature = \"{}\")]\n\tpub use {}::{}::*;",
 				package.as_feature_name(),
 				package.package.name,
-				transitive_feature.name
+				transitive_feature.export_module
 			);
 
 			if !package
@@ -278,24 +293,21 @@ fn lint_rx_package_has_lib_rs_entries(
 				.lib_rs
 				.contains(&transitive_feature_entry)
 			{
-				return Err(RxAggregatorLintProblem::LibRsExportMissing(
+				package_problems.add_problem(RxAggregatorLintProblem::LibRsExportMissing(
 					transitive_feature_entry,
-					aggregator_crate_name,
+					aggregator_crate_name.clone(),
 				));
 			}
 		}
 	}
-
-	Ok(())
 }
 
-fn lint_rx_package(
+pub fn lint_rx_package(
 	package: &RxPackage,
 	rule_ignores: &RuleIgnores,
 	aggregators: &HashMap<PackageId, AggregatorPackage>,
 	package_problems: &mut WorkspaceProblemPackageScope,
 ) {
-	// Package Level lints
 	for transitive_feature in package.category.transitive_features() {
 		if let Err(err) = lint_rx_package_operator_has_transitive_feature_in_group(
 			package,
@@ -305,8 +317,6 @@ fn lint_rx_package(
 			package_problems.add_problem(err);
 		};
 	}
-
-	// Aggregator level lints
 
 	if let Err(err) = lint_rx_package_is_a_dependency_in_aggregator(package) {
 		package_problems.add_problem(err);
@@ -327,11 +337,12 @@ fn lint_rx_package(
 		package_problems.add_problem(err);
 	};
 
-	if let Err(err) =
-		lint_rx_package_has_lib_rs_entries(package, &rule_ignores.does_not_have_transitive_features)
-	{
-		package_problems.add_problem(err);
-	};
+	lint_rx_package_has_lib_rs_entries(
+		package,
+		&rule_ignores.does_not_have_transitive_features,
+		package.category.transitive_features(),
+		package_problems,
+	);
 
 	// Schedulers are not (necessarily) wrapped, as they probably wouldn't work in the new environment
 	if !matches!(package.category, RxCrateCategory::Scheduler)
@@ -373,7 +384,7 @@ pub enum RxAggregatorLintProblem {
 	#[error("Transitive feature group ({0}) missing in aggregator crate ({1})")]
 	TransitiveFeatureGroupMissing(String, String),
 	#[error(
-		"Transitive feature (\"{0}\") is missing from from its group ({1}) in aggregator crate \"{2}\""
+		"Transitive feature (\"{0}\") is missing from its group ({1}) in aggregator crate \"{2}\""
 	)]
 	TransitiveFeatureMissingFromGroup(String, String, String),
 	#[error("Export (\"{0}\") is missing in the aggregator crate \"{1}\"")]

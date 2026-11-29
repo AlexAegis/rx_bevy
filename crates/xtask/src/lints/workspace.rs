@@ -6,12 +6,27 @@ use regex::Regex;
 use std::{collections::HashMap, fmt::Display, fs::read_to_string};
 use thiserror::Error;
 
-use crate::{CodecovLintParseError, WorkspaceProblems};
+use crate::{CodecovLintParseError, ReleasePlzParseError, WorkspaceProblems};
 
 lazy_static! {
-	static ref RX_CRATE_REGEX: Regex =
-		Regex::new("^(rx_core|rx_bevy)_([^_]+)_?(.+)?$").expect("regex compiled");
+	static ref RX_CRATE_REGEX: Option<Regex> = Regex::new("^(rx_[^_]+)_([^_]+)_?(.+)?$").ok();
 }
+
+pub const UTILITY_RX_CRATES: [&str; 13] = [
+	"rx_bevy_common",
+	"rx_core_common",
+	"rx_core_testing",
+	"rx_core_testing_mute_panic",
+	"rx_core_notification_store",
+	"rx_core_notification_variadics",
+	"rx_core_macro_common",
+	"rx_core_macro_subscription_derive",
+	"rx_core_macro_subject_derive",
+	"rx_core_macro_subscriber_derive",
+	"rx_core_macro_observer_derive",
+	"rx_core_macro_operator_derive",
+	"rx_core_macro_observable_derive",
+];
 
 #[derive(Error, Debug)]
 pub enum RxWorkspaceError {
@@ -21,12 +36,20 @@ pub enum RxWorkspaceError {
 	MalformedName(String),
 	#[error("Missing file: \"{0}\"")]
 	MissingFile(Utf8PathBuf),
+	#[error("Failed to read directory \"{path}\": {source}")]
+	ReadDir {
+		path: Utf8PathBuf,
+		#[source]
+		source: std::io::Error,
+	},
 	#[error("Not a valid aggregator crate: {0}")]
 	AggregatorInvalid(String),
 	#[error("Category in crate name is invalid '{0}'")]
 	CategoryInvalid(String),
 	#[error(transparent)]
 	CodecovLintParseError(#[from] CodecovLintParseError),
+	#[error(transparent)]
+	ReleasePlzParseError(#[from] ReleasePlzParseError),
 	#[error(transparent)]
 	WorkspaceProblems(#[from] WorkspaceProblems),
 }
@@ -79,44 +102,7 @@ impl RxWorkspace {
 			hash_map
 		};
 
-		let utility_rx_crates = [
-			"rx_bevy_common",
-			"rx_core_common",
-			"rx_core_testing",
-			"rx_core_testing_mute_panic",
-			"rx_core_notification_store",
-			"rx_core_notification_variadics",
-			"rx_core_macro_common",
-			"rx_core_macro_subscription_derive",
-			"rx_core_macro_subject_derive",
-			"rx_core_macro_subscriber_derive",
-			"rx_core_macro_observer_derive",
-			"rx_core_macro_operator_derive",
-			"rx_core_macro_observable_derive",
-		];
-
-		let rx_packages = packages_by_id
-			.iter()
-			.filter(|workspace_package| {
-				!aggregator_packages.contains_key(workspace_package.0)
-					&& !utility_rx_crates.contains(&workspace_package.1.name.as_str())
-					&& aggregator_packages.values().any(|aggregator_crate| {
-						workspace_package
-							.1
-							.name
-							.starts_with(aggregator_crate.package.name.as_str())
-					})
-			})
-			.flat_map(|package| {
-				RxPackage::parse((*package.1).clone(), &aggregator_packages)
-					.map_err(|e| {
-						eprintln!("error parsing package {}.. {}", package.1.name, e);
-						e
-					})
-					.ok()
-			})
-			.map(|p| (p.package.name.clone(), p))
-			.collect::<HashMap<PackageName, RxPackage>>();
+		let rx_packages = collect_rx_packages(&workspace_packages_by_id, &aggregator_packages)?;
 
 		Ok(RxWorkspace {
 			metadata,
@@ -124,6 +110,38 @@ impl RxWorkspace {
 			aggregator_packages,
 			rx_packages,
 		})
+	}
+}
+
+pub fn collect_rx_packages(
+	workspace_packages_by_id: &HashMap<PackageId, Package>,
+	aggregator_packages: &HashMap<PackageId, AggregatorPackage>,
+) -> Result<HashMap<PackageName, RxPackage>, RxWorkspaceError> {
+	let mut rx_packages = HashMap::<PackageName, RxPackage>::new();
+	let mut workspace_problems = WorkspaceProblems::default();
+
+	for (package_id, package) in workspace_packages_by_id {
+		if aggregator_packages.contains_key(package_id)
+			|| UTILITY_RX_CRATES.contains(&package.name.as_str())
+			|| !package.name.starts_with("rx_")
+		{
+			continue;
+		}
+
+		match RxPackage::parse(package.clone(), aggregator_packages) {
+			Ok(parsed) => {
+				rx_packages.insert(parsed.package.name.clone(), parsed);
+			}
+			Err(err) => {
+				workspace_problems.add_problem_for_package(package.name.as_str(), err);
+			}
+		}
+	}
+
+	if workspace_problems.is_empty() {
+		Ok(rx_packages)
+	} else {
+		Err(workspace_problems.into())
 	}
 }
 
@@ -237,7 +255,8 @@ impl RxPackage {
 		aggregators: &HashMap<PackageId, AggregatorPackage>,
 	) -> Result<Self, RxWorkspaceError> {
 		let captures = RX_CRATE_REGEX
-			.captures(&package.name)
+			.as_ref()
+			.and_then(|regex| regex.captures(&package.name))
 			.ok_or(RxWorkspaceError::MalformedName(package.name.to_string()))?;
 
 		let aggregator_name = captures
