@@ -1,129 +1,17 @@
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError, Weak};
 
 use rx_core_macro_subscriber_derive::RxSubscriber;
 
 use crate::{
-	LockWithPoisonBehavior, RxObserver, SharedDestination, Signal, Subscriber,
-	SubscriberNotification, SubscriberPushNotificationExtension, SubscriptionClosedFlag,
-	SubscriptionLike, UpgradeableObserver,
+	LockWithPoisonBehavior, RxObserver, SharedDestination, Subscriber, SubscriberNotification,
+	SubscriberPushNotificationExtension, SubscriptionLike, Teardown, TeardownCollection,
+	UpgradeableObserver,
 };
 
-pub(crate) const SUBSCRIBER_MAX_RECURSION_DEPTH: usize = 10;
-
-#[derive(Debug)]
-pub(crate) struct SubscriberNextLockError<In>
-where
-	In: Signal,
-{
-	pub(crate) next: In,
-}
-
-#[derive(Debug)]
-pub(crate) struct SubscriberErrorLockError<InError>
-where
-	InError: Signal,
-{
-	pub(crate) error: InError,
-}
-
-#[derive(Debug)]
-pub(crate) struct SubscriberCompleteLockError;
-
-#[derive(Debug)]
-pub(crate) struct SubscriberUnsubscribeLockError;
-
-#[derive(Debug)]
-struct SubscriberDeferredState<In, InError>
-where
-	In: Signal,
-	InError: Signal,
-{
-	pub(crate) deferred_notifications_queue: Vec<SubscriberNotification<In, InError>>,
-
-	/// Separate close flag for the real, applied closedness, as non-deferred
-	/// signals only have to respect this.
-	pub(crate) closed_flag: SubscriptionClosedFlag,
-	/// This flag is only meant to block incoming notifications, if an unsubscribe
-	/// had already observed, to not accept more.
-	pub(crate) observed_unsubscribe: bool,
-	/// Signals if Completion has been observed or not
-	pub(crate) observed_completion: bool,
-	/// Signals if an error was observed or not
-	pub(crate) observed_error: bool,
-}
-
-impl<In, InError> SubscriberDeferredState<In, InError>
-where
-	In: Signal,
-	InError: Signal,
-{
-	pub(crate) fn defer_notification(&mut self, notification: SubscriberNotification<In, InError>) {
-		// The first unsubscribe notification must be let through
-		let is_first_unsubscribe = matches!(notification, SubscriberNotification::Unsubscribe)
-			&& !self.observed_unsubscribe;
-
-		if *self.closed_flag && !is_first_unsubscribe {
-			return;
-		}
-
-		self.deferred_notifications_queue.push(notification);
-	}
-
-	pub(crate) fn take_notification_queue(&mut self) -> Vec<SubscriberNotification<In, InError>> {
-		std::mem::take(&mut self.deferred_notifications_queue)
-	}
-
-	/// The state is considered dirty when there are unprocessed notifications
-	/// in the queue.
-	pub(crate) fn is_dirty(&self) -> bool {
-		!self.deferred_notifications_queue.is_empty()
-	}
-
-	pub(crate) fn is_unsubscribed(&self) -> bool {
-		self.observed_unsubscribe
-	}
-
-	pub(crate) fn is_closed(&self) -> bool {
-		self.is_closed_ignoring_deferred()
-			|| self.observed_completion
-			|| self.observed_unsubscribe
-			|| self.observed_error
-	}
-
-	/// Is actually closed, ignoring currently deferred notifications
-	pub(crate) fn is_closed_ignoring_deferred(&self) -> bool {
-		*self.closed_flag
-	}
-}
-
-impl<In, InError> Drop for SubscriberDeferredState<In, InError>
-where
-	In: Signal,
-	InError: Signal,
-{
-	fn drop(&mut self) {
-		// The flag might not be closed on drop
-		self.closed_flag.close();
-
-		debug_assert!(!self.is_dirty(), "MulticastState was dropped dirty!");
-	}
-}
-
-impl<In, InError> Default for SubscriberDeferredState<In, InError>
-where
-	In: Signal,
-	InError: Signal,
-{
-	fn default() -> Self {
-		Self {
-			closed_flag: false.into(),
-			observed_completion: false,
-			observed_unsubscribe: false,
-			observed_error: false,
-			deferred_notifications_queue: Vec::default(),
-		}
-	}
-}
+use super::subscriber_shared_deferred_state::{
+	SUBSCRIBER_MAX_RECURSION_DEPTH, SubscriberCompleteLockError, SubscriberDeferredState,
+	SubscriberErrorLockError, SubscriberNextLockError, SubscriberUnsubscribeLockError,
+};
 
 /// # [SharedSubscriber]
 ///
@@ -145,13 +33,11 @@ where
 #[_rx_core_common_crate(crate)]
 #[rx_in(Destination::In)]
 #[rx_in_error(Destination::InError)]
-#[rx_delegate_teardown_collection]
 #[rx_skip_unsubscribe_on_drop_impl]
 pub struct SharedSubscriber<Destination>
 where
 	Destination: Subscriber + UpgradeableObserver + Send + Sync,
 {
-	#[destination]
 	shared_destination: Arc<Mutex<Destination>>,
 	deferred_state: Arc<Mutex<SubscriberDeferredState<Destination::In, Destination::InError>>>,
 }
@@ -186,6 +72,15 @@ where
 		Arc::downgrade(&self.shared_destination)
 	}
 
+	fn is_closed_internal(&self) -> bool {
+		self.deferred_state.lock_ignore_poison().is_closed()
+			|| self
+				.shared_destination
+				.try_lock()
+				.map(|s| s.is_closed())
+				.unwrap_or(false)
+	}
+
 	fn try_apply_deferred(&mut self) {
 		if self.deferred_state.lock_ignore_poison().is_dirty()
 			&& let Ok(mut subscriber) = self.shared_destination.try_lock()
@@ -204,7 +99,7 @@ where
 		D: Subscriber,
 	{
 		for queue_depth in 0..=SUBSCRIBER_MAX_RECURSION_DEPTH {
-			let notifications = {
+			let (teardowns, notifications) = {
 				let mut locked_state = state.lock_ignore_poison();
 
 				// Don't panic on the last round if the queue is already empty.
@@ -218,8 +113,20 @@ where
 					)
 				}
 
-				locked_state.take_notification_queue()
+				(
+					locked_state.take_deferred_teardowns(),
+					locked_state.take_notification_queue(),
+				)
 			};
+
+			for teardown in teardowns {
+				if state.lock_clear_poison().is_closed_ignoring_deferred() || subscriber.is_closed()
+				{
+					teardown.execute();
+				} else {
+					subscriber.add_teardown(teardown);
+				}
+			}
 
 			// Each closedness check acquires a fresh lock for up-to-date
 			// information and immediately releases it to allow applied
@@ -361,12 +268,7 @@ where
 	Destination: 'static + Subscriber + Send + Sync,
 {
 	fn is_closed(&self) -> bool {
-		self.deferred_state.lock_ignore_poison().is_closed()
-			|| self
-				.shared_destination
-				.try_lock()
-				.map(|s| s.is_closed())
-				.unwrap_or(false)
+		self.is_closed_internal()
 	}
 
 	fn unsubscribe(&mut self) {
@@ -381,6 +283,54 @@ where
 			self.deferred_state
 				.lock_ignore_poison()
 				.defer_notification(SubscriberNotification::Unsubscribe);
+		}
+
+		self.try_apply_deferred();
+	}
+}
+
+impl<Destination> TeardownCollection for SharedSubscriber<Destination>
+where
+	Destination: Subscriber + UpgradeableObserver + Send + Sync,
+{
+	fn add_teardown(&mut self, teardown: Teardown) {
+		if self.is_closed_internal() {
+			teardown.execute();
+			return;
+		}
+
+		match self.shared_destination.try_lock() {
+			Ok(mut subscriber) => {
+				Self::apply_notification_queue(self.deferred_state.clone(), &mut subscriber);
+				if subscriber.is_closed() || self.deferred_state.lock_ignore_poison().is_closed() {
+					drop(subscriber);
+					teardown.execute();
+				} else {
+					subscriber.add_teardown(teardown);
+				}
+			}
+			Err(TryLockError::WouldBlock) => {
+				let immediate_teardown = {
+					let mut state = self.deferred_state.lock_ignore_poison();
+					if state.is_closed() {
+						Some(teardown)
+					} else {
+						state.defer_teardown(teardown);
+						None
+					}
+				};
+				if let Some(teardown) = immediate_teardown {
+					teardown.execute();
+				}
+			}
+			Err(TryLockError::Poisoned(poison_error)) => {
+				let mut subscriber = poison_error.into_inner();
+				if !subscriber.is_closed() {
+					subscriber.unsubscribe();
+				}
+				drop(subscriber);
+				teardown.execute();
+			}
 		}
 
 		self.try_apply_deferred();

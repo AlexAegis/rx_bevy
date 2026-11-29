@@ -117,16 +117,21 @@ where
 
 		let mut subscriber = destination.upgrade();
 
-		{
+		let (observed_error, is_completed) = {
 			let state = self.deferred_state.lock_ignore_poison();
-			if let Some(error) = state.observed_error.clone() {
-				subscriber.error(error);
-			} else if state.observed_state.is_completed() {
-				subscriber.complete();
-			}
+			(
+				state.observed_error.clone(),
+				state.observed_state.is_completed(),
+			)
+		};
+
+		if let Some(error) = observed_error {
+			subscriber.error(error);
+		} else if is_completed {
+			subscriber.complete();
 		}
 
-		if self.is_closed() {
+		if self.is_closed() || subscriber.is_closed() {
 			// Subscribing to a closed subject could also cause a panic, but I prefer this
 			if !subscriber.is_closed() {
 				subscriber.unsubscribe();
@@ -295,5 +300,58 @@ where
 		// Does not need to unsubscribe on drop as it's shared
 		// But it does need to check for unprocessed notifications.
 		self.try_apply_deferred();
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use rx_core_common::{LockWithPoisonBehavior, Never, Observable, RxObserver, SubscriptionLike};
+	use rx_core_testing::MockObserver;
+
+	use super::PublishSubject;
+
+	#[test]
+	fn should_remove_closed_subscribers_on_unsubscribe_and_next() {
+		let mut subject = PublishSubject::<usize, Never>::default();
+
+		let observer_a = MockObserver::<usize, Never>::default();
+		let mut shared_a = rx_core_common::SharedSubscriber::new(observer_a);
+		let mut sub_a = subject.subscribe(shared_a.clone());
+		shared_a.unsubscribe();
+		sub_a.unsubscribe();
+
+		assert_eq!(
+			subject
+				.subscribers
+				.subscribers
+				.lock_ignore_poison()
+				.subscribers
+				.len(),
+			0,
+			"unsubscribe should prune entries even if the subscriber already closed"
+		);
+
+		let mut subscriptions = Vec::with_capacity(1000);
+		for _ in 0..1000 {
+			let observer = MockObserver::<usize, Never>::default();
+			let mut shared = rx_core_common::SharedSubscriber::new(observer);
+			subscriptions.push(subject.subscribe(shared.clone()));
+			shared.unsubscribe();
+		}
+
+		subject.next(1);
+
+		assert_eq!(
+			subject
+				.subscribers
+				.subscribers
+				.lock_ignore_poison()
+				.subscribers
+				.len(),
+			0,
+			"next dispatch should prune all closed subscribers"
+		);
+
+		drop(subscriptions);
 	}
 }

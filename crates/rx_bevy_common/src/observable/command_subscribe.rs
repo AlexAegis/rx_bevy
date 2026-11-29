@@ -11,7 +11,7 @@ use disqualified::ShortName;
 use rx_core_common::{PhantomInvariant, Signal, UpgradeableObserver};
 use thiserror::Error;
 
-use crate::{ErasedSubscribeObservers, Subscribe, SubscribesToRetry};
+use crate::{ErasedSubscribeObservers, PendingSubscribeRetry, Subscribe, SubscribesToRetry};
 
 pub const SUBSCRIBE_COMMAND_MAX_RETRIES: usize = 3;
 
@@ -79,8 +79,18 @@ where
 {
 	type Out = Result<(), BevyError>;
 
-	fn apply(self, world: &mut bevy_ecs::world::World) -> Result<(), BevyError> {
+	fn apply(mut self, world: &mut bevy_ecs::world::World) -> Result<(), BevyError> {
 		let observable_entity = self.event.observable_entity;
+		let subscription_entity = self.event.subscription_entity;
+
+		if world.get_entity(subscription_entity).is_err() {
+			if let Some(mut destination) = self.event.try_consume_destination()
+				&& !destination.is_closed()
+			{
+				destination.unsubscribe();
+			}
+			return Ok(());
+		}
 
 		let has_matching_subscribe_observer = world
 			.get::<ErasedSubscribeObservers<Out, OutError>>(observable_entity)
@@ -89,19 +99,36 @@ where
 		let remaining_retries = self.retries_remaining;
 
 		if has_matching_subscribe_observer {
+			if let Ok(mut entity) = world.get_entity_mut(subscription_entity) {
+				entity.remove::<PendingSubscribeRetry>();
+			}
 			world.trigger(self.event);
-		} else if let (Ok(command_to_retry), Some(mut subscribes_to_retry)) =
-			(self.retry(), world.get_resource_mut::<SubscribesToRetry>())
-		{
-			debug!(
-				"Retrying {} {}...",
-				ShortName::of::<Self>(),
-				remaining_retries
-			);
-			subscribes_to_retry.push(command_to_retry);
+			Ok(())
+		} else if world.contains_resource::<SubscribesToRetry>() {
+			match self.retry() {
+				Ok(command_to_retry) => {
+					if let Ok(mut entity) = world.get_entity_mut(subscription_entity) {
+						entity.insert(PendingSubscribeRetry);
+					}
+					debug!(
+						"Retrying {} {}...",
+						ShortName::of::<Self>(),
+						remaining_retries
+					);
+					world
+						.resource_mut::<SubscribesToRetry>()
+						.push(command_to_retry);
+					Ok(())
+				}
+				Err(missed) => {
+					let _ = world.try_despawn(subscription_entity);
+					Err(missed.into())
+				}
+			}
+		} else {
+			let _ = world.try_despawn(subscription_entity);
+			Err(SubscribeCommandMissed::<Out, OutError>::new(observable_entity).into())
 		}
-
-		Ok(())
 	}
 }
 

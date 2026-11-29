@@ -54,14 +54,11 @@ where
 		}
 	}
 
-	fn try_check_is_closed(&self) -> bool {
-		if let Some(subscriber) = self.subscriber.as_ref() {
-			subscriber
-				.try_lock()
-				.map(|s| s.is_closed())
-				.unwrap_or(false)
-		} else {
-			true
+	fn try_apply_deferred(&mut self) {
+		if self.state.lock_ignore_poison().is_dirty()
+			&& let Ok(mut subscribers) = self.subscribers.subscribers.try_lock()
+		{
+			SharedSubscribers::apply_notification_queue(self.state.clone(), &mut subscribers);
 		}
 	}
 }
@@ -80,8 +77,7 @@ where
 	}
 
 	fn unsubscribe(&mut self) {
-		if !self.try_check_is_closed()
-			&& let Some(id) = self.id
+		if let Some(id) = self.id.take()
 			&& let Err(_unsubscribe_error) = self.subscribers.try_unsubscribe_by_id(id)
 		{
 			self.state
@@ -90,6 +86,7 @@ where
 		}
 
 		self.subscriber.take();
+		self.try_apply_deferred();
 	}
 }
 

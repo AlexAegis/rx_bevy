@@ -2,7 +2,7 @@ use bevy_derive::Deref;
 use bevy_ecs::{
 	bundle::Bundle,
 	component::{Component, Mutable},
-	entity::Entity,
+	entity::{Entities, Entity},
 	error::BevyError,
 	name::Name,
 	observer::{Observer, On},
@@ -58,6 +58,7 @@ where
 pub(crate) fn observable_subscribe_event_observer<O>(
 	mut on_subscribe: On<Subscribe<O::Out, O::OutError>>,
 	mut commands: Commands,
+	entities: &Entities,
 	mut observable_query: Query<&mut O>,
 	rx_schedule_despawn: RxScheduleDespawn,
 ) -> Result<(), BevyError>
@@ -66,13 +67,20 @@ where
 {
 	let event = on_subscribe.event_mut();
 
-	let Some(destination) = event.try_consume_destination() else {
+	let Some(mut destination) = event.try_consume_destination() else {
 		return Err(SubscribeError::EventAlreadyConsumed(
 			ShortName::of::<O>().to_string(),
 			event.observable_entity,
 		)
 		.into());
 	};
+
+	if !entities.contains(event.subscription_entity) {
+		if !destination.is_closed() {
+			destination.unsubscribe();
+		}
+		return Ok(());
+	}
 
 	let Ok(mut observable_component) = observable_query.get_mut(event.observable_entity) else {
 		return Err(SubscribeError::NotAnObservable(
@@ -82,31 +90,32 @@ where
 		.into());
 	};
 
-	let subscription = observable_component.subscribe(destination);
+	let mut subscription = observable_component.subscribe(destination);
 
-	let mut subscription_entity_commands = commands.entity(event.subscription_entity);
+	if let Ok(mut subscription_entity_commands) = commands.get_entity(event.subscription_entity) {
+		if !subscription.is_closed() {
+			// Instead of spawning a new entity here, a pre-spawned one is used that the user
+			// already has access to.
+			// It also already contains the [SubscriptionSchedule] component.
+			subscription_entity_commands.try_insert((
+				SubscriptionComponent::new_despawn_on_unsubscribe(
+					subscription.into_shared(),
+					event.subscription_entity,
+					rx_schedule_despawn.handle(),
+				),
+				SubscriptionOf::<O>::new(event.observable_entity),
+			));
+		} else {
+			// The subscription is already closed, despawn the pre-spawned subscription entity
+			subscription_entity_commands.try_despawn();
+		}
 
-	if !subscription.is_closed() {
-		// Instead of spawning a new entity here, a pre-spawned one is used that the user
-		// already has access to.
-		// It also already contains the [SubscriptionSchedule] component.
-
-		subscription_entity_commands.insert((
-			SubscriptionComponent::new_despawn_on_unsubscribe(
-				subscription.into_shared(),
-				event.subscription_entity,
-				rx_schedule_despawn.handle(),
-			),
-			SubscriptionOf::<O>::new(event.observable_entity),
-		));
-	} else {
-		// The subscription is already closed, despawn the pre-spawned subscription entity
-		subscription_entity_commands.try_despawn();
+		// Marks the subscription entity as "finished".
+		// An "unfinished" subscription entity would be immediately despawned.
+		subscription_entity_commands.try_remove::<UnfinishedSubscription>();
+	} else if !subscription.is_closed() {
+		subscription.unsubscribe();
 	}
-
-	// Marks the subscription entity as "finished".
-	// An "unfinished" subscription entity would be immediately despawned.
-	subscription_entity_commands.try_remove::<UnfinishedSubscription>();
 
 	Ok(())
 }
