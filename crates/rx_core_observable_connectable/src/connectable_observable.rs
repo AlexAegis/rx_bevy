@@ -28,12 +28,7 @@ where
 	ConnectorProvider::Provided: SubjectLike<In = Source::Out, InError = Source::OutError> + Clone,
 	ConnectionSubscription<Source, ConnectorProvider::Provided>: 'static + TeardownCollection,
 {
-	/// The only reason this field is behind an `Arc<RwLock>` is to be able to
-	/// pipe operators over a connectable observable.
-	/// ? It could very well be the case that piped operators are not even needed
-	/// ? for this ConnectableObservable as it is a low level component of other operators. (share)
-	/// ? if that's the case, revisit this and remove the arc
-	connector: Arc<Mutex<ConnectorState<Source, ConnectorProvider>>>,
+	connector: ConnectorState<Source, ConnectorProvider>,
 	connection: Arc<Mutex<Connection<ConnectionSubscription<Source, ConnectorProvider::Provided>>>>,
 	connection_state: Arc<Mutex<ConnectionState>>,
 }
@@ -51,12 +46,12 @@ where
 		)));
 		let connection = Arc::new(Mutex::new(Connection::default()));
 		Self {
-			connector: Arc::new(Mutex::new(ConnectorState::new(
+			connector: ConnectorState::new(
 				source,
 				connection.clone(),
 				connection_state.clone(),
 				options,
-			))),
+			),
 			connection,
 			connection_state,
 		}
@@ -82,10 +77,8 @@ where
 	where
 		Destination: 'static + UpgradeableObserver<In = Self::Out, InError = Self::OutError>,
 	{
-		let mut subscription = {
-			let mut connector = self.connector.lock_ignore_poison();
-			connector.get_connector().subscribe(observer.upgrade())
-		};
+		let mut connector = self.connector.get_connector();
+		let mut subscription = connector.subscribe(observer.upgrade());
 
 		if !subscription.is_closed() {
 			self.connection_state
@@ -103,7 +96,7 @@ where
 					let should_disconnect = connection_state.decrement_subscriber_count();
 
 					if should_disconnect {
-						connection_clone.lock_ignore_poison().take_connection()
+						connection_clone.lock_ignore_poison().take_for_disconnect()
 					} else {
 						None
 					}
@@ -131,12 +124,12 @@ where
 	type ConnectionSubscription = ConnectionSubscription<Source, ConnectorProvider::Provided>;
 
 	fn connect(&mut self) -> ConnectionHandle<Self::ConnectionSubscription> {
-		self.connector.lock_ignore_poison().connect()
+		self.connector.connect()
 	}
 
 	#[inline]
 	fn disconnect(&mut self) -> bool {
-		self.connector.lock_ignore_poison().disconnect()
+		self.connector.disconnect()
 	}
 
 	#[inline]
@@ -146,7 +139,7 @@ where
 
 	#[inline]
 	fn reset(&mut self) {
-		self.connector.lock_ignore_poison().reset();
+		self.connector.reset();
 	}
 }
 

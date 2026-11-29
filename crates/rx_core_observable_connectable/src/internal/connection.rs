@@ -3,6 +3,14 @@ use rx_core_common::{SubscriptionLike, SubscriptionWithTeardown};
 
 use crate::observable::ConnectionHandle;
 
+pub(crate) enum ConnectSlot<Subscription>
+where
+	Subscription: SubscriptionWithTeardown,
+{
+	Existing(ConnectionHandle<Subscription>),
+	Started(ConnectionHandle<Subscription>),
+}
+
 #[derive_where(Default)]
 pub(crate) struct Connection<Subscription>
 where
@@ -15,15 +23,28 @@ impl<Subscription> Connection<Subscription>
 where
 	Subscription: SubscriptionWithTeardown,
 {
-	pub(crate) fn disconnect(&mut self) -> bool {
-		if let Some(mut connection) = self.connection.take()
-			&& !connection.is_closed()
-		{
-			connection.unsubscribe();
-			return true;
+	pub(crate) fn begin_connect(&mut self) -> ConnectSlot<Subscription> {
+		if let Some(active) = self.get_active_connection() {
+			return ConnectSlot::Existing(active);
 		}
 
-		false
+		let pending = ConnectionHandle::new_pending();
+		self.connection = Some(pending.clone());
+		ConnectSlot::Started(pending)
+	}
+
+	pub(crate) fn take_for_disconnect(&mut self) -> Option<ConnectionHandle<Subscription>> {
+		self.connection.take()
+	}
+
+	pub(crate) fn clear_if_same(&mut self, handle: &ConnectionHandle<Subscription>) {
+		if self
+			.connection
+			.as_ref()
+			.is_some_and(|existing| existing.ptr_eq(handle))
+		{
+			self.connection = None;
+		}
 	}
 
 	pub(crate) fn is_connected(&self) -> bool {
@@ -32,20 +53,6 @@ where
 		} else {
 			false
 		}
-	}
-
-	pub(crate) fn register_connection(
-		&mut self,
-		connection: Subscription,
-	) -> ConnectionHandle<Subscription> {
-		self.disconnect();
-		let handle = ConnectionHandle::new(connection);
-		self.connection = Some(handle.clone());
-		handle
-	}
-
-	pub(crate) fn take_connection(&mut self) -> Option<ConnectionHandle<Subscription>> {
-		self.connection.take()
 	}
 
 	pub(crate) fn get_active_connection(&mut self) -> Option<ConnectionHandle<Subscription>> {

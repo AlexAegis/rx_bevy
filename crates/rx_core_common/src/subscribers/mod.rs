@@ -8,6 +8,7 @@ mod subscriber_erased;
 mod subscriber_observer;
 mod subscriber_option;
 mod subscriber_shared;
+mod subscriber_shared_deferred_state;
 mod subscriber_state;
 
 pub use lock_with_poison_behavior::*;

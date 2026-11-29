@@ -1,16 +1,95 @@
 use std::{
-	sync::{Arc, Mutex},
+	sync::{Arc, Mutex, TryLockError},
 	time::Duration,
 };
 
 use core::marker::PhantomData;
 
 use rx_core_common::{
-	LockWithPoisonBehavior, Observable, Scheduler, SchedulerHandle, SchedulerScheduleWorkExtension,
-	SharedSubscriber, SharedSubscription, Subscriber, SubscriptionLike, Teardown,
-	TeardownCollectionExtension,
+	Observable, PhantomInvariant, ScheduledWork, Scheduler, SchedulerHandle, SharedSubscriber,
+	SharedSubscription, Subscriber, SubscriptionLike, Teardown, TeardownCollectionExtension,
+	WithWorkContextProvider, WithWorkInputOutput, WorkContextProvider, WorkResult, WorkTick,
 };
 use rx_core_macro_subscription_derive::RxSubscription;
+
+struct SubscribeOnWork<Destination, Source, S>
+where
+	Destination: 'static + Subscriber,
+	Source:
+		'static + Observable<Out = Destination::In, OutError = Destination::InError> + Send + Sync,
+	S: 'static + Scheduler,
+{
+	destination: SharedSubscriber<Destination>,
+	upstream_subscription: SharedSubscription,
+	source: Arc<Mutex<Source>>,
+	delay: Duration,
+	scheduled_at: Option<Duration>,
+	_scheduler: PhantomInvariant<S>,
+}
+
+impl<Destination, Source, S> WithWorkInputOutput for SubscribeOnWork<Destination, Source, S>
+where
+	Destination: 'static + Subscriber,
+	Source:
+		'static + Observable<Out = Destination::In, OutError = Destination::InError> + Send + Sync,
+	S: 'static + Scheduler,
+{
+	type Tick = S::Tick;
+}
+
+impl<Destination, Source, S> WithWorkContextProvider for SubscribeOnWork<Destination, Source, S>
+where
+	Destination: 'static + Subscriber,
+	Source:
+		'static + Observable<Out = Destination::In, OutError = Destination::InError> + Send + Sync,
+	S: 'static + Scheduler,
+{
+	type WorkContextProvider = S::WorkContextProvider;
+}
+
+impl<Destination, Source, S> ScheduledWork for SubscribeOnWork<Destination, Source, S>
+where
+	Destination: 'static + Subscriber,
+	Source:
+		'static + Observable<Out = Destination::In, OutError = Destination::InError> + Send + Sync,
+	S: 'static + Scheduler + Send + Sync,
+{
+	fn on_scheduled_hook(&mut self, tick_input: Self::Tick) {
+		self.scheduled_at = Some(tick_input.now());
+	}
+
+	fn tick(
+		&mut self,
+		tick: Self::Tick,
+		_context: &mut <Self::WorkContextProvider as WorkContextProvider>::Item<'_>,
+	) -> WorkResult {
+		if self.destination.is_closed() {
+			return WorkResult::Done;
+		}
+
+		let scheduled_at = *self.scheduled_at.get_or_insert_with(|| tick.now());
+		if tick.now().saturating_sub(scheduled_at) < self.delay {
+			return WorkResult::Pending;
+		}
+
+		let subscription = match self.source.try_lock() {
+			Ok(mut source) => source.subscribe(self.destination.clone()),
+			Err(TryLockError::Poisoned(poison_error)) => poison_error
+				.into_inner()
+				.subscribe(self.destination.clone()),
+			Err(TryLockError::WouldBlock) => return WorkResult::Pending,
+		};
+
+		if self.destination.is_closed() {
+			let mut subscription = subscription;
+			subscription.unsubscribe();
+			return WorkResult::Done;
+		}
+
+		self.upstream_subscription.add(subscription);
+		WorkResult::Done
+	}
+}
 
 #[derive(RxSubscription)]
 #[rx_delegate_teardown_collection]
@@ -45,29 +124,15 @@ where
 			let mut scheduler = scheduler.lock();
 			let cancellation_id = scheduler.generate_cancellation_id();
 
-			let destination_clone = destination.clone();
-			let mut upstream_subscription_clone = upstream_subscription.clone();
-			let source_clone = source.clone();
-
-			scheduler.schedule_delayed_work(
-				move |_, _| {
-					if destination_clone.is_closed() {
-						return;
-					}
-
-					let subscription = source_clone
-						.lock_ignore_poison()
-						.subscribe(destination_clone.clone());
-
-					if destination_clone.is_closed() {
-						let mut subscription = subscription;
-						subscription.unsubscribe();
-						return;
-					}
-
-					upstream_subscription_clone.add(subscription);
+			scheduler.schedule_work(
+				SubscribeOnWork::<Destination, Source, S> {
+					destination: destination.clone(),
+					upstream_subscription: upstream_subscription.clone(),
+					source,
+					delay,
+					scheduled_at: None,
+					_scheduler: PhantomData,
 				},
-				delay,
 				cancellation_id,
 			);
 
