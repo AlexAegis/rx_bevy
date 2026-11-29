@@ -1,13 +1,25 @@
-use std::sync::{
-	Arc,
-	atomic::{AtomicBool, AtomicUsize, Ordering},
-};
+use std::sync::{Arc, Mutex};
 
 use rx_core_common::{
-	RxObserver, Scheduler, SchedulerHandle, SchedulerScheduleWorkExtension, SharedSubscriber,
-	Subscriber, SubscriptionLike, Teardown, WorkCancellationId,
+	LockWithPoisonBehavior, RxObserver, Scheduler, SchedulerHandle, SchedulerScheduleWorkExtension,
+	SharedSubscriber, Subscriber, SubscriptionLike, Teardown, WorkCancellationId,
 };
 use rx_core_macro_subscriber_derive::RxSubscriber;
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum UpstreamStatus {
+	#[default]
+	Open,
+	Completed,
+	Errored,
+	Unsubscribed,
+}
+
+#[derive(Default)]
+struct ObserveOnState {
+	upstream_status: UpstreamStatus,
+	scheduled_work_counter: usize,
+}
 
 #[derive(RxSubscriber)]
 #[rx_in(Destination::In)]
@@ -23,9 +35,7 @@ where
 	destination: SharedSubscriber<Destination>,
 	scheduler: SchedulerHandle<S>,
 	cancellation_id: WorkCancellationId,
-	upstream_completed: Arc<AtomicBool>,
-	upstream_unsubscribed: Arc<AtomicBool>,
-	scheduled_work_counter: Arc<AtomicUsize>,
+	state: Arc<Mutex<ObserveOnState>>,
 }
 
 impl<Destination, S> ObserveOnSubscriber<Destination, S>
@@ -43,9 +53,7 @@ where
 			destination: SharedSubscriber::new(destination),
 			scheduler,
 			cancellation_id,
-			upstream_completed: Arc::new(AtomicBool::new(false)),
-			upstream_unsubscribed: Arc::new(AtomicBool::new(false)),
-			scheduled_work_counter: Arc::new(AtomicUsize::new(0)),
+			state: Arc::new(Mutex::new(ObserveOnState::default())),
 		}
 	}
 }
@@ -57,67 +65,97 @@ where
 {
 	#[inline]
 	fn next(&mut self, next: Self::In) {
-		let destination = self.destination.clone();
+		if self.destination.is_closed() {
+			return;
+		}
 
-		self.scheduled_work_counter.fetch_add(1, Ordering::Relaxed);
-		let scheduled_work_counter = self.scheduled_work_counter.clone();
-		let upstream_completed = self.upstream_completed.clone();
-		let upstream_unsubscribed = self.upstream_unsubscribed.clone();
+		{
+			let mut state = self.state.lock_ignore_poison();
+			if state.upstream_status != UpstreamStatus::Open {
+				return;
+			}
+			state.scheduled_work_counter += 1;
+		}
+
+		let mut destination = self.destination.clone();
+		let state = self.state.clone();
 		self.scheduler.lock().schedule_immediate_work(
 			move |_, _| {
-				let mut destination = destination.lock();
-				if !destination.is_closed() {
+				let should_emit =
+					state.lock_ignore_poison().upstream_status != UpstreamStatus::Errored;
+				if should_emit && !destination.is_closed() {
 					destination.next(next);
 				}
 
-				let previous_work_counter_before_sub =
-					scheduled_work_counter.fetch_sub(1, Ordering::Relaxed);
+				let terminal_action = {
+					let mut state = state.lock_ignore_poison();
+					state.scheduled_work_counter = state.scheduled_work_counter.saturating_sub(1);
+					if state.scheduled_work_counter == 0 {
+						state.upstream_status
+					} else {
+						UpstreamStatus::Open
+					}
+				};
 
-				// try complete
-				if upstream_completed.load(Ordering::Relaxed)
-					&& previous_work_counter_before_sub == 1
-					&& !destination.is_closed()
-				{
-					destination.complete();
-					return;
-				}
-
-				// try unsubscribe
-				if upstream_unsubscribed.load(Ordering::Relaxed)
-					&& previous_work_counter_before_sub == 1
-					&& !destination.is_closed()
-				{
-					destination.unsubscribe();
+				match terminal_action {
+					UpstreamStatus::Completed if !destination.is_closed() => {
+						destination.complete();
+					}
+					UpstreamStatus::Unsubscribed if !destination.is_closed() => {
+						destination.unsubscribe();
+					}
+					UpstreamStatus::Open
+					| UpstreamStatus::Errored
+					| UpstreamStatus::Completed
+					| UpstreamStatus::Unsubscribed => {}
 				}
 			},
 			self.cancellation_id,
 		);
+
+		let should_cancel = self.destination.is_closed()
+			|| self.state.lock_ignore_poison().upstream_status == UpstreamStatus::Errored;
+		if should_cancel {
+			self.scheduler.lock().cancel(self.cancellation_id);
+		}
 	}
 
 	#[inline]
 	fn error(&mut self, error: Self::InError) {
-		self.upstream_unsubscribed.store(true, Ordering::Relaxed);
+		if self.destination.is_closed() {
+			return;
+		}
+
+		{
+			let mut state = self.state.lock_ignore_poison();
+			if state.upstream_status != UpstreamStatus::Open {
+				return;
+			}
+			state.upstream_status = UpstreamStatus::Errored;
+			state.scheduled_work_counter = 0;
+		}
+
+		self.scheduler.lock().cancel(self.cancellation_id);
 		self.destination.error(error);
 	}
 
 	#[inline]
 	fn complete(&mut self) {
-		// If there is a scheduled next, just let it also complete
-		self.upstream_completed.store(true, Ordering::Relaxed);
-		self.upstream_unsubscribed.store(true, Ordering::Relaxed);
+		if self.destination.is_closed() {
+			return;
+		}
 
-		// if there aren't any, complete immediately
-		if self.scheduled_work_counter.load(Ordering::Relaxed) == 0 {
+		let should_complete_immediately = {
+			let mut state = self.state.lock_ignore_poison();
+			if state.upstream_status != UpstreamStatus::Open {
+				return;
+			}
+			state.upstream_status = UpstreamStatus::Completed;
+			state.scheduled_work_counter == 0
+		};
+
+		if should_complete_immediately {
 			self.destination.complete();
-		} else {
-			let scheduled_work_counter = self.scheduled_work_counter.clone();
-
-			self.scheduler.lock().schedule_immediate_work(
-				move |_, _| {
-					scheduled_work_counter.fetch_sub(1, Ordering::Relaxed);
-				},
-				self.cancellation_id,
-			);
 		}
 	}
 }
@@ -130,17 +168,25 @@ where
 	#[inline]
 	fn is_closed(&self) -> bool {
 		self.destination.is_closed()
+			|| self.state.lock_ignore_poison().upstream_status != UpstreamStatus::Open
 	}
 
 	fn unsubscribe(&mut self) {
-		if !self.is_closed() {
-			// If there is a scheduled next, just let it also unsubscribe
-			self.upstream_unsubscribed.store(true, Ordering::Relaxed);
+		if self.destination.is_closed() {
+			return;
+		}
 
-			// if there aren't any, unsubscribe immediately
-			if self.scheduled_work_counter.load(Ordering::Relaxed) == 0 {
-				self.destination.unsubscribe();
+		let should_unsubscribe_immediately = {
+			let mut state = self.state.lock_ignore_poison();
+			if state.upstream_status != UpstreamStatus::Open {
+				return;
 			}
+			state.upstream_status = UpstreamStatus::Unsubscribed;
+			state.scheduled_work_counter == 0
+		};
+
+		if should_unsubscribe_immediately {
+			self.destination.unsubscribe();
 		}
 	}
 }
@@ -152,5 +198,49 @@ where
 {
 	fn drop(&mut self) {
 		self.unsubscribe();
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use std::time::Duration;
+
+	use rx_core_common::{
+		LockWithPoisonBehavior, RxObserver, SubscriberNotification, SubscriptionLike, WorkExecutor,
+	};
+	use rx_core_testing::{MockExecutor, MockObserver};
+
+	use super::ObserveOnSubscriber;
+
+	#[test]
+	fn should_keep_scheduled_work_counter_at_zero_after_next_complete_and_tick() {
+		let mut executor = MockExecutor::default();
+		let scheduler = executor.get_scheduler_handle();
+		let destination = MockObserver::<usize, &'static str>::default();
+		let notifications = destination.get_notification_collector();
+
+		let mut subscriber = ObserveOnSubscriber::new(destination, scheduler);
+		subscriber.next(1);
+		subscriber.complete();
+		assert!(subscriber.is_closed());
+		subscriber.next(2);
+
+		executor.tick(Duration::ZERO);
+
+		assert_eq!(
+			subscriber.state.lock_ignore_poison().scheduled_work_counter,
+			0,
+			"scheduled_work_counter must remain 0 and never underflow"
+		);
+		assert!(executor.is_empty());
+		notifications.lock().assert_notifications(
+			"observe_on - counter",
+			0,
+			[
+				SubscriberNotification::Next(1),
+				SubscriberNotification::Complete,
+			],
+			true,
+		);
 	}
 }
