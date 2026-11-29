@@ -91,6 +91,11 @@ where
 		&mut self,
 		inner_completed: bool,
 	) -> bool {
+		self.non_unsubscribed_subscriptions -= 1;
+		if !inner_completed {
+			self.non_completed_subscriptions -= 1;
+		}
+
 		let downstream_can_unsubscribe = self.can_downstream_unsubscribe();
 
 		let was_downstream_already_unsubscribed =
@@ -99,11 +104,6 @@ where
 		if downstream_can_unsubscribe {
 			self.downstream_subscriber_state
 				.unsubscribe_if_not_already();
-		}
-
-		self.non_unsubscribed_subscriptions -= 1;
-		if !inner_completed {
-			self.non_completed_subscriptions -= 1;
 		}
 
 		!was_downstream_already_unsubscribed
@@ -117,5 +117,29 @@ where
 	pub fn downstream_error(&mut self) {
 		self.state.on_downstream_error();
 		self.downstream_subscriber_state.error();
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	#[test]
+	fn should_mark_downstream_unsubscribed_when_last_inner_unsubscribes_after_upstream_complete() {
+		let mut state = HigherOrderSubscriberState::new(());
+		state.non_completed_subscriptions = 1;
+		state.non_unsubscribed_subscriptions = 1;
+
+		assert!(!state.upstream_completed_can_downstream());
+		assert!(!state.downstream_subscriber_state.is_unsubscribed());
+
+		assert!(state.inner_unsubscribed_and_downstream_is_not_yet_unsubscribed(false));
+		assert_eq!(state.non_completed_subscriptions, 0);
+		assert_eq!(state.non_unsubscribed_subscriptions, 0);
+		assert!(state.downstream_subscriber_state.is_unsubscribed());
+
+		state.non_completed_subscriptions = 1;
+		state.non_unsubscribed_subscriptions = 1;
+		assert!(!state.inner_unsubscribed_and_downstream_is_not_yet_unsubscribed(false));
 	}
 }

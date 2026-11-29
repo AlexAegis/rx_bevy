@@ -82,8 +82,22 @@ where
 
 	fn error(&mut self, error: Self::InError) {
 		if !self.is_closed() {
-			self.state.lock_ignore_poison().downstream_error();
-			self.shared_destination.error(error);
+			let should_forward_error = if self.shared_destination.is_closed() {
+				false
+			} else {
+				let mut state = self.state.lock_ignore_poison();
+				if !state.downstream_subscriber_state.is_closed()
+					&& !state.upstream_subscriber_state.is_errored()
+				{
+					state.downstream_error();
+					true
+				} else {
+					false
+				}
+			};
+			if should_forward_error {
+				self.shared_destination.error(error);
+			}
 			self.unsubscribe();
 		}
 	}
