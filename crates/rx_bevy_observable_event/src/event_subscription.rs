@@ -7,7 +7,7 @@ use rx_bevy_common::{
 };
 use rx_core_common::{
 	RxObserver, Scheduler, SchedulerHandle, SchedulerScheduleWorkExtension, SharedSubscriber,
-	Subscriber, Teardown, TeardownCollectionExtension,
+	Subscriber, SubscriptionLike, Teardown, TeardownCollectionExtension,
 };
 use rx_core_macro_subscription_derive::RxSubscription;
 
@@ -48,22 +48,40 @@ where
 			let scheduler_schedule_clone = scheduler.clone();
 			scheduler_lock.schedule_immediate_work(
 				move |_, context| {
+					if shared_destination_clone.is_closed() {
+						return;
+					}
+
 					let mut commands = context.deferred_world.commands();
 					let mut observer_satellite_entity = commands.spawn_empty();
 					let observer_satellite_entity_id = observer_satellite_entity.id();
+					let scheduler_for_command = scheduler_schedule_clone.clone();
 
 					// The observed entity can despawn before this command applies, and
 					// registering an `Observer` on a missing entity panics.
 					observer_satellite_entity.queue(
 						move |mut observer_satellite_entity: EntityWorldMut| {
+							if shared_destination_clone.is_closed() {
+								observer_satellite_entity.despawn();
+								return;
+							}
+
 							if observer_satellite_entity
 								.world()
 								.get_entity(observed_event_source_entity)
 								.is_err()
 							{
+								observer_satellite_entity.despawn();
 								shared_destination_despawn_clone.complete();
 								return;
 							}
+
+							scheduler_for_command
+								.lock()
+								.schedule_invoked_despawn_entity(
+									observer_satellite_entity_id,
+									despawn_event_observer_invoke_id,
+								);
 
 							observer_satellite_entity.insert((
 								Name::new(format!("Event Observer of {}", ShortName::of::<Self>())),
@@ -81,13 +99,6 @@ where
 							));
 						},
 					);
-
-					scheduler_schedule_clone
-						.lock()
-						.schedule_invoked_despawn_entity(
-							observer_satellite_entity_id,
-							despawn_event_observer_invoke_id,
-						);
 				},
 				cancellation_id,
 			);

@@ -2,6 +2,8 @@ use core::marker::PhantomData;
 use std::sync::{Arc, Mutex};
 
 use bevy_ecs::{component::Mutable, resource::Resource, world::Mut};
+use bevy_log::warn;
+use disqualified::ShortName;
 use rx_core_common::{
 	ObserverNotification, PhantomInvariant, RxObserver, Scheduler, SchedulerHandle,
 	SchedulerScheduleWorkExtension, Signal, WorkCancellationId,
@@ -44,6 +46,35 @@ where
 			_phantom_data: PhantomData,
 		}
 	}
+
+	fn schedule_notification(&self, notification: ObserverNotification<In, InError>) {
+		let writer = self.writer.clone();
+		self.scheduler.lock().schedule_immediate_work(
+			move |_, context| {
+				let mut writer = match writer.lock() {
+					Ok(writer) => writer,
+					Err(_) => {
+						warn!(
+							"ResourceDestination<{}> writer lock is poisoned; dropping signal",
+							ShortName::of::<R>(),
+						);
+						return;
+					}
+				};
+
+				let Some(resource) = context.deferred_world.get_resource_mut::<R>() else {
+					warn!(
+						"ResourceDestination<{}> resource is missing; dropping signal",
+						ShortName::of::<R>(),
+					);
+					return;
+				};
+
+				(writer)(resource, notification);
+			},
+			self.owner_id,
+		);
+	}
 }
 
 impl<In, InError, R, ResourceWriter, S> RxObserver
@@ -56,45 +87,14 @@ where
 	S: Scheduler<WorkContextProvider = RxBevyContext>,
 {
 	fn next(&mut self, next: Self::In) {
-		let writer = self.writer.clone();
-		self.scheduler.lock().schedule_immediate_work(
-			move |_, context| {
-				if let Ok(mut writer) = writer.lock()
-					&& let Some(resource) = context.deferred_world.get_resource_mut::<R>()
-				{
-					(writer)(resource, ObserverNotification::<In, InError>::Next(next));
-				}
-			},
-			self.owner_id,
-		);
+		self.schedule_notification(ObserverNotification::<In, InError>::Next(next));
 	}
 
 	fn error(&mut self, error: Self::InError) {
-		let writer = self.writer.clone();
-
-		self.scheduler.lock().schedule_immediate_work(
-			move |_, context| {
-				if let Ok(mut writer) = writer.lock()
-					&& let Some(resource) = context.deferred_world.get_resource_mut::<R>()
-				{
-					(writer)(resource, ObserverNotification::<In, InError>::Error(error));
-				}
-			},
-			self.owner_id,
-		);
+		self.schedule_notification(ObserverNotification::<In, InError>::Error(error));
 	}
 
 	fn complete(&mut self) {
-		let writer = self.writer.clone();
-		self.scheduler.lock().schedule_immediate_work(
-			move |_, context| {
-				if let Ok(mut writer) = writer.lock()
-					&& let Some(resource) = context.deferred_world.get_resource_mut::<R>()
-				{
-					(writer)(resource, ObserverNotification::<In, InError>::Complete);
-				}
-			},
-			self.owner_id,
-		);
+		self.schedule_notification(ObserverNotification::<In, InError>::Complete);
 	}
 }

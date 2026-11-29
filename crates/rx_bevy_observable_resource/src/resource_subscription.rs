@@ -1,6 +1,6 @@
 use std::marker::PhantomData;
 
-use bevy_ecs::resource::Resource;
+use bevy_ecs::{change_detection::DetectChanges, resource::Resource};
 use rx_bevy_common::RxBevyScheduler;
 use rx_core_common::{
 	PhantomInvariant, RxObserver, Scheduler, SchedulerHandle, SchedulerScheduleWorkExtension,
@@ -43,30 +43,30 @@ where
 			let mut scheduler_lock = scheduler.lock();
 			let cancellation_id = scheduler_lock.generate_cancellation_id();
 
-			let mut resource_existed_in_the_previous_tick = false;
 			let mut shared_destination_clone = shared_destination.clone();
 			scheduler_lock.schedule_continuous_work(
 				move |_tick, context| {
-					let is_changed = context.deferred_world.is_resource_changed::<R>();
-					let resource_option = context.deferred_world.get_resource::<R>();
+					if shared_destination_clone.is_closed() {
+						return WorkResult::Done;
+					}
 
-					let is_added = {
-						let resource_exists_this_tick = resource_option.is_some();
-						let is_added =
-							!resource_existed_in_the_previous_tick && resource_exists_this_tick;
-						resource_existed_in_the_previous_tick = resource_exists_this_tick;
-						is_added
-					};
+					let next =
+						context
+							.deferred_world
+							.get_resource_ref::<R>()
+							.and_then(|resource| {
+								let is_added = resource.is_added();
+								let is_changed = resource.is_changed();
 
-					// is_changed is always true when is_added is true
-					let is_changed_condition =
-						options.trigger_on_is_changed && is_changed && !is_added;
-					let is_added_condition = options.trigger_on_is_added && is_added;
+								let is_changed_condition =
+									options.trigger_on_is_changed && is_changed && !is_added;
+								let is_added_condition = options.trigger_on_is_added && is_added;
 
-					if (is_changed_condition || is_added_condition)
-						&& let Some(resource) = resource_option
-					{
-						let next = (reader)(resource);
+								(is_changed_condition || is_added_condition)
+									.then(|| (reader)(&resource))
+							});
+
+					if let Some(next) = next {
 						shared_destination_clone.next(next);
 					}
 
