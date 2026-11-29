@@ -71,6 +71,8 @@ where
 	#[inline]
 	fn complete(&mut self) {
 		self.eject_buffer();
-		self.destination.complete();
+		if !self.destination.is_closed() {
+			self.destination.complete();
+		}
 	}
 }

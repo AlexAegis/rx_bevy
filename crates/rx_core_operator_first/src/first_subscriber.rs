@@ -55,7 +55,9 @@ where
 		if !self.first_observed {
 			self.first_observed = true;
 			self.destination.next(next);
-			self.destination.complete();
+			if !self.destination.is_closed() {
+				self.destination.complete();
+			}
 		}
 	}
 

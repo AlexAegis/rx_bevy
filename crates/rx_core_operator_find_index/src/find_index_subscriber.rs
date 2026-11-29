@@ -63,7 +63,9 @@ where
 		if !self.match_observed && (self.predicate)(&next) {
 			self.match_observed = true;
 			self.destination.next(nexts_observed_so_far);
-			self.destination.complete();
+			if !self.destination.is_closed() {
+				self.destination.complete();
+			}
 		}
 	}
 
