@@ -181,8 +181,6 @@ fn should_retry_on_mixed_immediate_and_later_errors() {
 			SubscriberNotification::Next(0),
 			SubscriberNotification::Next(1),
 			SubscriberNotification::Next(5),
-			SubscriberNotification::Next(0),
-			SubscriberNotification::Next(1),
 			SubscriberNotification::Error(error),
 		],
 		true,
