@@ -1,7 +1,7 @@
 use bevy_app::{App, AppExit, Last, Plugin};
 use bevy_ecs::{
 	entity::Entity,
-	query::With,
+	query::{With, Without},
 	schedule::{IntoScheduleConfigs, common_conditions::on_message},
 	system::{Commands, Query},
 	world::World,
@@ -12,7 +12,8 @@ use bevy_window::exit_on_all_closed;
 use rx_core_common::SubscriptionLike;
 
 use crate::{
-	RxSchedulerPlugin, SubscriptionComponent, UnfinishedSubscription, execute_pending_retries,
+	PendingSubscribeRetry, RxSchedulerPlugin, SubscriptionComponent, UnfinishedSubscription,
+	execute_pending_retries,
 };
 
 pub struct RxPlugin;
@@ -35,7 +36,10 @@ impl Plugin for RxPlugin {
 
 fn clean_unfinished_subscriptions(
 	mut commands: Commands,
-	unfinished_subscription_query: Query<Entity, With<UnfinishedSubscription>>,
+	unfinished_subscription_query: Query<
+		Entity,
+		(With<UnfinishedSubscription>, Without<PendingSubscribeRetry>),
+	>,
 ) {
 	for unfinished_subscription_query in unfinished_subscription_query.iter() {
 		warn!(
