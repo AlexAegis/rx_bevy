@@ -66,6 +66,8 @@ where
 	#[inline]
 	fn complete(&mut self) {
 		self.destination.next(self.accumulator.clone());
-		self.destination.complete();
+		if !self.destination.is_closed() {
+			self.destination.complete();
+		}
 	}
 }
