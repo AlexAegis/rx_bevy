@@ -1,8 +1,6 @@
 use rx_core_common::{ComposableOperator, Subscriber};
 use rx_core_macro_operator_derive::RxOperator;
 
-use crate::CompositeSubscriber;
-
 #[derive(RxOperator)]
 #[rx_in(PrevOp::In)]
 #[rx_in_error(PrevOp::InError)]
@@ -36,7 +34,7 @@ where
 	Op: ComposableOperator,
 {
 	type Subscriber<Destination>
-		= CompositeSubscriber<PrevOp::Subscriber<Op::Subscriber<Destination>>, Destination>
+		= PrevOp::Subscriber<Op::Subscriber<Destination>>
 	where
 		Destination: 'static + Subscriber<In = Self::Out, InError = Self::OutError> + Send + Sync;
 
@@ -48,9 +46,7 @@ where
 	where
 		Destination: Subscriber<In = Self::Out, InError = Self::OutError> + Send + Sync,
 	{
-		CompositeSubscriber::new(
-			self.prev_op
-				.operator_subscribe(self.op.operator_subscribe(destination)),
-		)
+		self.prev_op
+			.operator_subscribe(self.op.operator_subscribe(destination))
 	}
 }
