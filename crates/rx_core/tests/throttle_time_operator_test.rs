@@ -436,13 +436,13 @@ mod when_leading_and_trailing_true {
 			true,
 		);
 
-		for _ in 0..4 {
+		for _ in 0..5 {
 			executor.tick(Duration::from_millis(100));
 		}
 		notification_collector.lock().assert_notifications(
 			"throttle_time",
 			1,
-			[SubscriberNotification::Next(499)],
+			[SubscriberNotification::Next(599)],
 			true,
 		);
 
@@ -452,7 +452,7 @@ mod when_leading_and_trailing_true {
 		notification_collector.lock().assert_notifications(
 			"throttle_time",
 			2,
-			[SubscriberNotification::Next(999)],
+			[SubscriberNotification::Next(1099)],
 			true,
 		);
 
