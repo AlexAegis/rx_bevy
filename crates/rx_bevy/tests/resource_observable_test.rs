@@ -214,7 +214,7 @@ mod when_used_directly {
 	use super::*;
 
 	#[test]
-	fn should_observe_bevy_events_and_emit_them_as_signals() {
+	fn should_observe_resource_changes_and_emit_them_as_signals() {
 		let mut app = App::new();
 		app.init_resource::<Time<Virtual>>();
 		app.init_resource::<TestResource>();

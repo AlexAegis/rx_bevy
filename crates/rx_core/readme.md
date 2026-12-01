@@ -5,7 +5,7 @@
 [![codecov](https://codecov.io/github/AlexAegis/rx_bevy/graph/badge.svg?token=hUtTGQaWMn&component=rx_core)](https://app.codecov.io/github/AlexAegis/rx_bevy?components%5B0%5D=rx_core)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/AlexAegis/rx_bevy?tab=MIT-1-ov-file)
 
-[![rx_core](https://github.com/AlexAegis/rx_bevy/blob/master/docs/assets/rx_core_logo.png)](https://github.com/AlexAegis/rx_bevy)
+[![rx_core](https://raw.githubusercontent.com/AlexAegis/rx_bevy/refs/heads/master/docs/assets/rx_core_logo.png)](https://github.com/AlexAegis/rx_bevy)
 
 A runtime agnostic implementation of [Reactive Extensions](https://reactivex.io/)
 for Rust!
@@ -61,14 +61,14 @@ Observables define a stream of emissions that is instantiated upon subscription.
     - [ClosedObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_closed) -
       Immediately unsubscribes!
   - Miscellaneous Observables:
-    - [NeverObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_just) -
+    - [NeverObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_never) -
       Never emits, never unsubscribes! Only once dropped!
       > Warning: you need to handle subscriptions made to this yourself!
 - Combination (Multi-Signal):
   - [CombineChangesObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_combine_changes) -
-    Subscribes to two different observables, and emit the latest of both both
+    Subscribes to two different observables, and emit the latest of both
     values when either of them emits. It denotes which one had changed, and it
-    emits even when one on them haven't emitted yet.
+    emits even when one of them hasn't emitted yet.
   - [CombineLatestObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_combine_latest) -
     Subscribes to two observables, and emits the latest of both values when
     either of them emits. It only starts emitting once both have emitted at
@@ -100,7 +100,7 @@ Observables define a stream of emissions that is instantiated upon subscription.
 - Connectable
   - [ConnectableObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_connectable) -
     Maintains an internal connector subject, that can subscribe to a source
-    observable only when the `connect` function is called on it. Subscribers of
+    observable only when the `connect` function is called on it. Subscribers
     will subscribe to this internal connector.
 
 ### Observers
@@ -155,7 +155,7 @@ enhancing the original observable with new behavior.
   - [MapErrorOperator](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_operator_map_error) -
     Transform error values into another error value.
   - [MapNeverOperator](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_operator_map_never) -
-    Re-type `Never` next/error channels into concrete types as they are always `!unreachable()`.
+    Re-type `Never` next/error channels into concrete types as they are always `unreachable!()`.
   - [MaterializeOperator](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_operator_materialize) -
     Turn next/error/complete into notification values. Rendering terminal signals ineffective.
   - [DematerializeOperator](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_operator_dematerialize) -
@@ -302,6 +302,8 @@ See the individual macros for more information:
   Derive macro for Subscribers.
 - [`RxSubscription`](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_macro_subscription_derive) -
   Derive macro for Subscriptions.
+- [`RxWork`](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_macro_work_derive) -
+  Derive macro for schedulable work.
 
 ### Testing
 

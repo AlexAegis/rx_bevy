@@ -304,31 +304,31 @@ args = ["audit"]
 ### Linting - xtask lints
 
 [tasks.xtask-lint-codecov]
-description = "Checks that all creates have a codecov component"
+description = "Checks that all crates have a codecov component"
 workspace = false
 command = "cargo"
 args = ["run", "-p", "xtask", "--", "lint", "codecov"]
 
 [tasks.xtask-lint-docs]
-description = "Checks that all rx_* creates are part of the documentation"
+description = "Checks that all rx_* crates are part of the documentation"
 workspace = false
 command = "cargo"
 args = ["run", "-p", "xtask", "--", "lint", "docs"]
 
 [tasks.xtask-lint-aggregators]
-description = "Checks that all rx_* creates are part of the aggregators correctly"
+description = "Checks that all rx_* crates are part of the aggregators correctly"
 workspace = false
 command = "cargo"
 args = ["run", "-p", "xtask", "--", "lint", "aggregators"]
 
 [tasks.xtask-lint-readme]
-description = "Checks that all rx_* creates have their badges set up correctly"
+description = "Checks that all rx_* crates have their badges set up correctly"
 workspace = false
 command = "cargo"
 args = ["run", "-p", "xtask", "--", "lint", "readme"]
 
 [tasks.xtask-lint-release-plz]
-description = "Checks that all rx_* creates are set up for release"
+description = "Checks that all rx_* crates are set up for release"
 workspace = false
 command = "cargo"
 args = ["run", "-p", "xtask", "--", "lint", "release-plz"]

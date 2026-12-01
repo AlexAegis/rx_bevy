@@ -45,7 +45,7 @@ fn setup_subscription(
 ) {
     let destination_entity = commands
         .spawn_empty()
-        .observe(|signal: Trigger<RxSignal<usize>>| println!("{:?}", signal.signal()))
+        .observe(|signal: On<RxSignal<usize>>| println!("{:?}", signal.signal()))
         .id();
 
     let observable_entity = commands
@@ -90,7 +90,7 @@ fn setup_subscription(
 ) {
     let destination_entity = commands
         .spawn_empty()
-        .observe(|signal: Trigger<RxSignal<usize>>| println!("{:?}", signal.signal()))
+        .observe(|signal: On<RxSignal<usize>>| println!("{:?}", signal.signal()))
         .id();
 
     let subscription = IntervalObservable::new(
@@ -110,9 +110,10 @@ fn setup_subscription(
 }
 ```
 
-Use operators to crate more complex observables, and orchestrate your events!
+Use operators to create more complex observables, and orchestrate your events!
 
 ```rs
+let schedule_update_virtual = rx_schedule_update_virtual.handle();
 KeyboardObservable::new(default(), rx_schedule_update_virtual.handle())
     .filter(|key_code, _| {
         matches!(

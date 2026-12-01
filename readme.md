@@ -19,7 +19,7 @@ operators and observables!
 
 > Please be mindful of the crate name you choose to not block me from adding new
 > features! Please refer to the
-> [external crate naming](https://github.com/AlexAegis/rx_bevy?tab=contributing-ov-file#external-crate-naming)
+> [crate naming](https://github.com/AlexAegis/rx_bevy?tab=contributing-ov-file#crate-naming)
 > guide.
 
 ## Documentation
@@ -30,7 +30,7 @@ operators and observables!
 ## Quick Start
 
 If you want to jump straight to using `rx_bevy` check out the numbered examples
-that go though how observables can be used within Bevy:
+that go through how observables can be used within Bevy:
 
 - [Bevy Examples](https://github.com/AlexAegis/rx_bevy/blob/master/crates/rx_bevy/examples/)
 
@@ -91,7 +91,7 @@ fn setup(rx_schedule: RxSchedule<Update, Virtual>, mut example_subscriptions: Re
 Observables define a stream of emissions that is instantiated upon subscription.
 
 - Bevy Specific:
-  - [EventObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_bevy_observable_keyboard) -
+  - [EventObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_bevy_observable_event) -
     Observe events sent to an entity!
   - [KeyboardObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_bevy_observable_keyboard) -
     Observe the global key presses!
@@ -116,14 +116,14 @@ Observables define a stream of emissions that is instantiated upon subscription.
     - [ClosedObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_closed) -
       Immediately unsubscribes!
   - Miscellaneous Observables:
-    - [NeverObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_just) -
+    - [NeverObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_never) -
       Never emits, never unsubscribes! Only once dropped!
       > Warning: you need to handle subscriptions made to this yourself!
 - Combination (Multi-Signal):
   - [CombineChangesObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_combine_changes) -
-    Subscribes to two different observables, and emit the latest of both both
+    Subscribes to two different observables, and emit the latest of both
     values when either of them emits. It denotes which one had changed, and it
-    emits even when one on them haven't emitted yet.
+    emits even when one of them hasn't emitted yet.
   - [CombineLatestObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_combine_latest) -
     Subscribes to two observables, and emits the latest of both values when
     either of them emits. It only starts emitting once both have emitted at
@@ -155,7 +155,7 @@ Observables define a stream of emissions that is instantiated upon subscription.
 - Connectable
   - [ConnectableObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_connectable) -
     Maintains an internal connector subject, that can subscribe to a source
-    observable only when the `connect` function is called on it. Subscribers of
+    observable only when the `connect` function is called on it. Subscribers
     will subscribe to this internal connector.
 
 ### (Rx) Observers
@@ -215,7 +215,7 @@ enhancing the original observable with new behavior.
   - [MapErrorOperator](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_operator_map_error) -
     Transform error values into another error value.
   - [MapNeverOperator](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_operator_map_never) -
-    Re-type `Never` next/error channels into concrete types as they are always `!unreachable()`.
+    Re-type `Never` next/error channels into concrete types as they are always `unreachable!()`.
   - [MaterializeOperator](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_operator_materialize) -
     Turn next/error/complete into notification values. Rendering terminal signals ineffective.
   - [DematerializeOperator](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_operator_dematerialize) -
@@ -387,13 +387,13 @@ Operators.
   > And this doesn't mean `rx_bevy` isn't performant either, but everything
   > comes at a cost!
 
-- Observables does not necessarily have to fully live inside the ECS to be
+- Observables do not necessarily have to fully live inside the ECS to be
   used with Bevy:
   - The Observable you subscribe to can be an actual observable
     implementation as is, or an entity holding an ObservableComponent with
     one.
   - The "destination", the observer you establish a subscription towards can
-    also be either directly an `RxObserver`, or an entity with that can
+    also be either directly an `RxObserver`, or an entity that can
     observe `RxSignal`s using an actual Bevy Observer.
   - The subscriptions made could also be used as is (just make sure you don't
     drop them unless you want to! That automatically unsubscribes it!), or
@@ -412,7 +412,7 @@ Operators.
   internally, so you can just Clone them. (This isn't like this because of
   convenience, the implementation relies on having multiple locks)
 - If a behavior of an operator or observable isn't clear, and the provided
-  documentation doesn help, check out the implementation!
+  documentation doesn't help, check out the implementation!
 
   > For example, you're not sure if the `delay` operator is delaying errors
   > too or just regular signals. (Besides reading delay's readme) Jumping to
@@ -437,7 +437,7 @@ Operators.
   > In these situations instead of `filter`, you actually need a `map` and you
   > need to represent an entirely new state, in this case `off`.
 
-- It's very easy tangle yourself up in a web of pipelines. Try to keep things
+- It's very easy to tangle yourself up in a web of pipelines. Try to keep things
   simple!
 
   > While `Rx` introduces an entirely new dimension to programming (time),

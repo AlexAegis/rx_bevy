@@ -85,3 +85,8 @@ where each module **describes a scenario** like `when_option_is_false` or
 
 This helps keeping actual test function names short while still being readable
 in the test output:
+
+```text
+test when_option_is_false::should_not_emit_on_subscribe ... ok
+test when_already_unsubscribed::should_ignore_subsequent_signals ... ok
+```

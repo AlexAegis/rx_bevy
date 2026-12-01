@@ -8,7 +8,7 @@
 An observable that immediately closes without completing or emitting any
 values.
 
-## See also
+## See Also
 
 - [CreateObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_create) -
   Define your own function that will interact with the subscriber!
@@ -20,7 +20,7 @@ values.
   Immediately completes!
 - [ThrowObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_throw) -
   Immediately errors!
-- [NeverObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_just) -
+- [NeverObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_never) -
   Never emits, never unsubscribes! Only once dropped!
 
 ## Example

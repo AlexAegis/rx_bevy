@@ -24,7 +24,7 @@ throttled value.
 
 ## Options
 
-Use [ThrottleTimeOptions] to configure `duration` and output behavior.
+Use `ThrottleTimeOptions` to configure `duration` and output behavior.
 
 - `duration`: The throttle window duration.
   Default: `1s`.
@@ -58,8 +58,6 @@ cargo run -p rx_core --example operator_throttle_time_example
 ```rs
 let mut executor = MockExecutor::new_with_logging();
 let scheduler = executor.get_scheduler_handle();
-
-let mut subject = PublishSubject::<usize>::default();
 
 let _subscription = interval(
     IntervalObservableOptions {

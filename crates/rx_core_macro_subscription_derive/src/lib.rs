@@ -18,7 +18,7 @@ fn primary_category_subscription() -> Type {
 ///
 /// Helper macro to implement a few traits required for a subscription.
 ///
-/// ## Traits you still have to implement to get a subscriber
+/// ## Traits you still have to implement to get a subscription
 ///
 /// - `SubscriptionLike` (unless using
 ///   `#[rx_delegate_subscription_like_to_destination]`)

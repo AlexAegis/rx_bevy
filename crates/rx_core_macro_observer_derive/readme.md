@@ -5,9 +5,9 @@
 [![codecov](https://codecov.io/github/AlexAegis/rx_bevy/graph/badge.svg?token=hUtTGQaWMn&component=rx_core_macro_observer_derive)](https://app.codecov.io/github/AlexAegis/rx_bevy?components%5B0%5D=rx_core_macro_observer_derive)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/AlexAegis/rx_bevy?tab=MIT-1-ov-file)
 
-Helper macro to implement a few traits required for a observer.
+Helper macro to implement a few traits required for an observer.
 
-## Traits you still have to implement to get a observer
+## Traits you still have to implement to get an observer
 
 - `RxObserver`
 
@@ -20,7 +20,7 @@ Helper macro to implement a few traits required for a observer.
   sets the associated `InError` type to the value of the
   `#[rx_in_error(...)]` attribute, or to `Never` if missing.
 - `UpgradeableObserver`: By default. It implements `UpgradeableObserver` by
-  wrapping the subject into a `ObserverSubscriber`. This implementation can
+  wrapping the observer into an `ObserverSubscriber`. This implementation can
   be opted out with the `#[rx_does_not_upgrade_to_observer_subscriber]`
   attribute to provide a manual implementation. Other preset
   implementations can be used with the `#[rx_upgrades_to(...)]` attribute.
@@ -30,13 +30,13 @@ Helper macro to implement a few traits required for a observer.
 > All attributes are prefixed with `rx_` for easy auto-complete access.
 
 - `#[rx_in(...)]` (optional, default: `Never`): Defines the input type of
-  the subscriber
+  the observer
 - `#[rx_in_error(...)]` (optional, default: `Never`): Defines the input
-  error type of the subscriber
+  error type of the observer
 - `#[rx_does_not_upgrade_to_observer_subscriber]` (optional): Opts out the
   default `UpgradeableObserver` implementation which just wraps the
-  `Subject` in a `ObserverSubscriber` when used as a destination for an
-  `Observable` to prevent upstream from unsubscribing the entire `Subject`.
+  observer in an `ObserverSubscriber` when used as a destination for an
+  `Observable` to prevent upstream from unsubscribing the observer.
 - `#[rx_upgrades_to(...)]` (optional, accepts: `self`,
   `observer_subscriber`): Defines a preset implementation for
   `UpgradeableObserver`

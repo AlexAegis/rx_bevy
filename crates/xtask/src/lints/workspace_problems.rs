@@ -1,13 +1,12 @@
-use std::{collections::HashMap, error::Error};
+use std::{collections::BTreeMap, error::Error};
 
-use cargo_metadata::PackageName;
 use thiserror::Error;
 
 use crate::RxWorkspaceError;
 
 #[derive(Error, Debug, Default)]
 pub struct WorkspaceProblems {
-	packages_with_errors: HashMap<PackageName, Vec<Box<dyn Error>>>,
+	packages_with_errors: BTreeMap<String, Vec<Box<dyn Error>>>,
 }
 
 impl WorkspaceProblems {
@@ -17,23 +16,26 @@ impl WorkspaceProblems {
 
 	pub fn add_problem_for_package(
 		&mut self,
-		package_name: &PackageName,
+		package_name: impl AsRef<str>,
 		error: impl 'static + Error,
 	) {
 		self.packages_with_errors
-			.entry(package_name.clone())
+			.entry(package_name.as_ref().to_string())
 			.or_default()
 			.push(Box::new(error));
 	}
 
-	pub fn scope<'a>(
-		&'a mut self,
-		package_name: &'a PackageName,
-	) -> WorkspaceProblemPackageScope<'a> {
+	pub fn scope<'a>(&'a mut self, package_name: &'a str) -> WorkspaceProblemPackageScope<'a> {
 		WorkspaceProblemPackageScope {
 			package_name,
 			workspace_problems: self,
 		}
+	}
+
+	pub fn problems_for_package(&self, package_name: &str) -> Option<&[Box<dyn Error>]> {
+		self.packages_with_errors
+			.get(package_name)
+			.map(Vec::as_slice)
 	}
 }
 
@@ -64,7 +66,7 @@ impl std::fmt::Display for WorkspaceProblems {
 
 pub struct WorkspaceProblemPackageScope<'a> {
 	workspace_problems: &'a mut WorkspaceProblems,
-	package_name: &'a PackageName,
+	package_name: &'a str,
 }
 
 impl<'a> WorkspaceProblemPackageScope<'a> {

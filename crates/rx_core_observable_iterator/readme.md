@@ -5,32 +5,34 @@
 [![codecov](https://codecov.io/github/AlexAegis/rx_bevy/graph/badge.svg?token=hUtTGQaWMn&component=rx_core_observable_iterator)](https://app.codecov.io/github/AlexAegis/rx_bevy?components%5B0%5D=rx_core_observable_iterator)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/AlexAegis/rx_bevy?tab=MIT-1-ov-file)
 
-This crate provides functionality to convert iterators into observables using the `IntoIteratorObservableExt` extension trait.
+Converts iterators into observables through the `IntoIteratorObservableExtension`
+extension trait.
+
+`IntoIteratorObservableExtension` adds `into_observable()` for any `IntoIterator + Clone`
+type such as ranges, vectors and arrays, emitting every item immediately on
+subscription before completing.
 
 ## See Also
 
 - [IteratorOnTickObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_iterator_on_tick) -
   Emits iterator items one per scheduler tick.
 
-## Features
-
-- **Extension Trait**: `IntoIteratorObservableExt` provides the `into_observable()` method for any type that implements `IntoIterator + Clone`
-- **Universal Support**: Works with ranges, vectors, arrays, and any other iterator type
-- **No Conflicts**: Uses an extension trait approach to avoid conflicts with the main `IntoObservable` trait
-
 ## Usage
 
 ```rust
 use rx_core::prelude::*;
 
-// Convert ranges into observables
-(1..=5).into_observable::<()>().subscribe(PrintObserver::new("range"));
+let _range = (1..=5)
+    .into_observable()
+    .subscribe(PrintObserver::new("range"));
 
-// Convert vectors into observables
-vec![1, 2, 3].into_observable::<()>().subscribe(PrintObserver::new("vector"));
+let _vector = vec![1, 2, 3]
+    .into_observable()
+    .subscribe(PrintObserver::new("vector"));
 
-// Convert arrays into observables
-[10, 20, 30].into_observable::<()>().subscribe(PrintObserver::new("array"));
+let _array = [10, 20, 30]
+    .into_observable()
+    .subscribe(PrintObserver::new("array"));
 ```
 
 ## Examples

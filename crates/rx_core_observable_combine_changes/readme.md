@@ -17,7 +17,7 @@ It wraps downstream signals into the `Change<T>` enum, where a value is either:
 ## See Also
 
 - [CombineLatestObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_combine_latest) -
-  Subscribes to two different observables, and emit the latest of both both
+  Subscribes to two different observables, and emit the latest of both
   values when either of them emits. It only starts emitting once both have
   emitted at least once.
 - [ZipObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_zip) -

@@ -3,7 +3,7 @@ use rx_core_common::{Observable, SharedSubscription, SubscriberNotification};
 use rx_core_testing::prelude::*;
 
 #[test]
-fn should_only_emit_after_both_observables_emitted_even_if_its_not_in_order() {
+fn should_emit_immediately_when_either_observable_emits_even_before_both_emit() {
 	let destination = MockObserver::default();
 	let notification_collector = destination.get_notification_collector();
 

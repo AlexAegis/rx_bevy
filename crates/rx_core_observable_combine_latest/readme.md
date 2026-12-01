@@ -12,9 +12,9 @@ once both have emitted at least once.
 ## See Also
 
 - [CombineChangesObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_combine_changes) -
-  Subscribes to two different observables, and emit the latest of both both
+  Subscribes to two different observables, and emit the latest of both
   values when either of them emits. It denotes which one had changed, and it
-  emits even when one on them haven't emitted yet.
+  emits even when one of them hasn't emitted yet.
 - [ZipObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_zip) -
   Subscribes to two different observables, and emit both values when both
   of them emits, pairing up emissions by the order they happened.

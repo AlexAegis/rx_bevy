@@ -23,7 +23,7 @@ Immediately errors.
   Immediately completes!
 - [ClosedObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_closed) -
   Immediately unsubscribes!
-- [NeverObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_just) -
+- [NeverObservable](https://github.com/AlexAegis/rx_bevy/tree/master/crates/rx_core_observable_never) -
   Never emits, never unsubscribes! Only once dropped!
 
 ## Example
