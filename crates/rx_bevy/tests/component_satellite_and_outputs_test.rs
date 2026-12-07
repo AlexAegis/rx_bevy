@@ -278,3 +278,60 @@ fn should_keep_observable_outputs_when_sibling_removed_in_on_add_observer() {
 		true,
 	);
 }
+
+#[test]
+fn should_keep_observable_outputs_when_subject_sibling_removed_in_on_add_observer() {
+	let mut app = create_test_app();
+	app.add_observer(
+		|add: On<Add<SubjectComponent<PublishSubject<usize>>>>, mut commands: Commands| {
+			commands
+				.entity(add.entity)
+				.remove::<SubjectComponent<PublishSubject<usize>>>();
+		},
+	);
+
+	let entity = app
+		.world_mut()
+		.spawn((
+			SubjectComponent::new(PublishSubject::<usize>::default()),
+			JustObservable::new(42_usize).into_component(),
+		))
+		.id();
+	app.update();
+
+	assert_eq!(
+		count_subscribe_satellites::<PublishSubject<usize>>(app.world_mut()),
+		0,
+	);
+	assert_eq!(
+		count_subscribe_satellites::<JustObservable<usize>>(app.world_mut()),
+		1,
+	);
+	assert!(
+		app.world()
+			.get::<ObservableOutputs<usize, Never>>(entity)
+			.is_some(),
+		"ObservableOutputs must remain for the surviving sibling ObservableComponent",
+	);
+
+	let destination = MockObserver::<usize>::default();
+	let collector = destination.get_notification_collector();
+	let mut query_state =
+		SystemState::<ObservableQuery<'_, '_, usize, Never>>::new(app.world_mut());
+	let mut observable_query = query_state.get_mut(app.world_mut()).unwrap();
+	let _subscription = observable_query
+		.try_subscribe_to(entity, destination)
+		.expect("ObservableQuery should subscribe to surviving ObservableComponent");
+	query_state.apply(app.world_mut());
+	app.update();
+
+	collector.lock().assert_notifications(
+		"observable_query - subject sibling removed in On<Add>",
+		0,
+		[
+			SubscriberNotification::Next(42),
+			SubscriberNotification::Complete,
+		],
+		true,
+	);
+}
