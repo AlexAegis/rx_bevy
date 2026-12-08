@@ -1,6 +1,6 @@
 use std::sync::{
 	Arc,
-	atomic::{AtomicBool, Ordering},
+	atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 use rx_core::prelude::*;
@@ -237,4 +237,178 @@ fn should_be_able_to_unsubscribe_early_if_downstream_is_closed() {
 	);
 
 	assert!(inner_1_unsubscribed.load(Ordering::Relaxed));
+}
+
+#[test]
+fn should_unsubscribe_inner_and_outer_when_inner_closes_downstream_synchronously() {
+	struct SyncEmitOpenSubObservable {
+		value: usize,
+		inner_torn_down: Arc<AtomicUsize>,
+	}
+
+	impl WithPrimaryCategory for SyncEmitOpenSubObservable {
+		type PrimaryCategory = PrimaryCategoryObservable;
+	}
+
+	impl ObservableOutput for SyncEmitOpenSubObservable {
+		type Out = usize;
+		type OutError = Never;
+	}
+
+	impl Observable for SyncEmitOpenSubObservable {
+		type Subscription<Destination>
+			= SharedSubscription
+		where
+			Destination: 'static + Subscriber<In = Self::Out, InError = Self::OutError>;
+
+		fn subscribe<Destination>(
+			&mut self,
+			observer: Destination,
+		) -> Self::Subscription<Destination::Upgraded>
+		where
+			Destination: 'static + UpgradeableObserver<In = Self::Out, InError = Self::OutError>,
+		{
+			let mut dest = observer.upgrade();
+			let mut inner_sub = SharedSubscription::default();
+			let counter = self.inner_torn_down.clone();
+			inner_sub.add_fn(move || {
+				counter.fetch_add(1, Ordering::Relaxed);
+			});
+			dest.next(self.value);
+			inner_sub
+		}
+	}
+
+	let mut outer = PublishSubject::<usize>::default();
+	let outer_torn_down = Arc::new(AtomicUsize::new(0));
+	let outer_torn_down_clone = outer_torn_down.clone();
+	let inner_torn_down = Arc::new(AtomicUsize::new(0));
+	let inner_torn_down_clone = inner_torn_down.clone();
+
+	let destination = MockObserver::default();
+	let collector = destination.get_notification_collector();
+
+	let sub = outer
+		.clone()
+		.finalize(move || {
+			outer_torn_down_clone.fetch_add(1, Ordering::Relaxed);
+		})
+		.switch_map(
+			move |value| SyncEmitOpenSubObservable {
+				value,
+				inner_torn_down: inner_torn_down_clone.clone(),
+			},
+			Never::map_into(),
+		)
+		.take(1)
+		.subscribe(destination);
+
+	outer.next(1);
+	assert!(sub.is_closed());
+	assert_eq!(inner_torn_down.load(Ordering::Relaxed), 1);
+	assert_eq!(outer_torn_down.load(Ordering::Relaxed), 1);
+	drop(sub);
+
+	collector.lock().assert_notifications(
+		"switch_map sync close open inner",
+		0,
+		[
+			SubscriberNotification::Next(1),
+			SubscriberNotification::Complete,
+		],
+		true,
+	);
+
+	struct CountingClosedSubscription {
+		unsubscribe_calls: Arc<AtomicUsize>,
+	}
+
+	impl WithPrimaryCategory for CountingClosedSubscription {
+		type PrimaryCategory = PrimaryCategorySubscription;
+	}
+
+	impl SubscriptionLike for CountingClosedSubscription {
+		fn is_closed(&self) -> bool {
+			true
+		}
+
+		fn unsubscribe(&mut self) {
+			self.unsubscribe_calls.fetch_add(1, Ordering::Relaxed);
+		}
+	}
+
+	impl TeardownCollection for CountingClosedSubscription {
+		fn add_teardown(&mut self, teardown: Teardown) {
+			teardown.execute();
+		}
+	}
+
+	impl Drop for CountingClosedSubscription {
+		fn drop(&mut self) {}
+	}
+
+	struct SyncEmitClosedSubObservable {
+		value: usize,
+		unsubscribe_calls: Arc<AtomicUsize>,
+	}
+
+	impl WithPrimaryCategory for SyncEmitClosedSubObservable {
+		type PrimaryCategory = PrimaryCategoryObservable;
+	}
+
+	impl ObservableOutput for SyncEmitClosedSubObservable {
+		type Out = usize;
+		type OutError = Never;
+	}
+
+	impl Observable for SyncEmitClosedSubObservable {
+		type Subscription<Destination>
+			= CountingClosedSubscription
+		where
+			Destination: 'static + Subscriber<In = Self::Out, InError = Self::OutError>;
+
+		fn subscribe<Destination>(
+			&mut self,
+			observer: Destination,
+		) -> Self::Subscription<Destination::Upgraded>
+		where
+			Destination: 'static + UpgradeableObserver<In = Self::Out, InError = Self::OutError>,
+		{
+			let mut dest = observer.upgrade();
+			dest.next(self.value);
+			CountingClosedSubscription {
+				unsubscribe_calls: self.unsubscribe_calls.clone(),
+			}
+		}
+	}
+
+	let mut closed_inner_outer = PublishSubject::<usize>::default();
+	let closed_inner_unsub_calls = Arc::new(AtomicUsize::new(0));
+	let closed_inner_unsub_calls_cb = closed_inner_unsub_calls.clone();
+	let closed_inner_dest = MockObserver::default();
+	let closed_inner_collector = closed_inner_dest.get_notification_collector();
+	let closed_inner_sub = closed_inner_outer
+		.clone()
+		.switch_map(
+			move |value| SyncEmitClosedSubObservable {
+				value,
+				unsubscribe_calls: closed_inner_unsub_calls_cb.clone(),
+			},
+			Never::map_into(),
+		)
+		.take(1)
+		.subscribe(closed_inner_dest);
+
+	closed_inner_outer.next(7);
+	assert!(closed_inner_sub.is_closed());
+	assert_eq!(closed_inner_unsub_calls.load(Ordering::Relaxed), 0);
+	closed_inner_collector.lock().assert_notifications(
+		"switch_map sync close closed inner",
+		0,
+		[
+			SubscriberNotification::Next(7),
+			SubscriberNotification::Complete,
+		],
+		true,
+	);
 }

@@ -193,6 +193,17 @@ fn should_ignore_error_after_complete_and_keep_first_error_only() {
 	assert_eq!(errored_queue.take_error(), None);
 }
 
+#[test]
+fn should_keep_unsubscribed_state_idempotent_on_repeated_unsubscribe() {
+	let mut queue = NotificationQueue::<usize, &'static str>::default();
+	queue.unsubscribe();
+	queue.unsubscribe();
+
+	assert!(queue.is_unsubscribed());
+	assert!(queue.is_closed());
+	assert_eq!(queue.len(), 2);
+}
+
 mod overflow_behavior_drop_oldest {
 
 	use super::*;

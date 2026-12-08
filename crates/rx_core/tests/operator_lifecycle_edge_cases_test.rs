@@ -308,3 +308,39 @@ fn should_unsubscribe_inner_when_downstream_closes_early_on_next_for_with_latest
 		true,
 	);
 }
+
+#[test]
+fn should_not_double_unsubscribe_already_closed_destination_for_none_option_or_dead_weak() {
+	let mut mock_opt = MockObserver::<usize>::default();
+	let opt_collector = mock_opt.get_notification_collector();
+	mock_opt.unsubscribe();
+
+	let mut none_obs: Option<JustObservable<usize>> = None;
+	let sub_opt = none_obs.subscribe(mock_opt);
+
+	assert!(sub_opt.is_closed());
+	opt_collector.lock().assert_notifications(
+		"option none already closed destination",
+		0,
+		[SubscriberNotification::Unsubscribe],
+		true,
+	);
+
+	let mut mock_weak = MockObserver::<usize>::default();
+	let weak_collector = mock_weak.get_notification_collector();
+	mock_weak.unsubscribe();
+
+	let strong = Arc::new(Mutex::new(just(1usize)));
+	let mut dead_weak = Arc::downgrade(&strong);
+	drop(strong);
+
+	let sub_weak = dead_weak.subscribe(mock_weak);
+
+	assert!(sub_weak.is_closed());
+	weak_collector.lock().assert_notifications(
+		"weak none already closed destination",
+		0,
+		[SubscriberNotification::Unsubscribe],
+		true,
+	);
+}

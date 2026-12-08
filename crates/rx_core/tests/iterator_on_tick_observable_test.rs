@@ -126,6 +126,50 @@ mod when_emit_at_nth_is_non_zero {
 			"something happened after unsubscribe"
 		);
 	}
+
+	#[test]
+	fn should_not_schedule_work_when_start_on_subscribe_closes_downstream_with_remaining_items() {
+		let mut mock_executor = MockExecutor::default();
+		let scheduler = mock_executor.get_scheduler_handle();
+
+		let mock_destination = MockObserver::<i32>::default();
+		let notification_collector = mock_destination.get_notification_collector();
+
+		let tracked_iterator = TrackedIterator::new(1..=3);
+		let tracked_data = tracked_iterator.get_tracking_data_ref();
+
+		let mut subscription = tracked_iterator
+			.into_observable_on_every_nth_tick(
+				OnTickObservableOptions {
+					emit_at_every_nth_tick: 1,
+					start_on_subscribe: true,
+				},
+				scheduler.clone(),
+			)
+			.take(1)
+			.subscribe(mock_destination);
+
+		assert!(subscription.is_closed());
+		assert!(!scheduler.lock().has_actions());
+		assert!(mock_executor.is_empty());
+
+		mock_executor.tick(Duration::from_millis(1));
+		mock_executor.tick(Duration::from_millis(1));
+		assert!(mock_executor.is_empty());
+		assert!(!tracked_data.is_finished(0));
+
+		subscription.unsubscribe();
+
+		notification_collector.lock().assert_notifications(
+			"iterator_on_tick take(1) start_on_subscribe multi",
+			0,
+			[
+				SubscriberNotification::Next(1),
+				SubscriberNotification::Complete,
+			],
+			true,
+		);
+	}
 }
 
 mod when_emit_at_nth_is_zero {

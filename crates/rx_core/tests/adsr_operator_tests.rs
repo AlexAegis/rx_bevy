@@ -195,6 +195,73 @@ mod operator {
 		executor.tick(Duration::from_millis(0));
 		assert!(executor.is_empty());
 	}
+
+	#[test]
+	fn resets_input_on_tick_and_suppresses_repeated_none_emissions() {
+		let mut executor = MockExecutor::default();
+		let scheduler = executor.get_scheduler_handle();
+
+		let destination = MockObserver::<AdsrSignal, Never>::default();
+		let notifications = destination.get_notification_collector();
+
+		let mut source = PublishSubject::<AdsrTrigger, Never>::default();
+		let mut subscription = source
+			.clone()
+			.adsr(
+				AdsrOperatorOptions {
+					envelope: AdsrEnvelope {
+						attack_time: Duration::from_millis(10),
+						decay_time: Duration::from_millis(10),
+						sustain_volume: 0.5,
+						release_time: Duration::from_millis(10),
+						..Default::default()
+					},
+					reset_input_on_tick: true,
+					always_emit_none: false,
+				},
+				scheduler.clone(),
+			)
+			.subscribe(destination);
+
+		executor.tick(Duration::from_millis(0));
+		assert_eq!(notifications.lock().len(), 1);
+		assert_eq!(
+			notifications
+				.lock()
+				.nth_notification_as_next(0)
+				.adsr_envelope_phase,
+			AdsrEnvelopePhase::None
+		);
+
+		executor.tick(Duration::from_millis(5));
+		assert_eq!(notifications.lock().len(), 1);
+
+		source.next(AdsrTrigger {
+			activated: true,
+			envelope_changes: None,
+		});
+		executor.tick(Duration::from_millis(5));
+		assert_eq!(
+			notifications
+				.lock()
+				.nth_notification_as_next(1)
+				.adsr_envelope_phase,
+			AdsrEnvelopePhase::Attack
+		);
+
+		executor.tick(Duration::from_millis(5));
+		assert_eq!(
+			notifications
+				.lock()
+				.nth_notification_as_next(2)
+				.adsr_envelope_phase,
+			AdsrEnvelopePhase::Release
+		);
+
+		subscription.unsubscribe();
+		executor.tick(Duration::from_millis(0));
+		assert!(executor.is_empty());
+	}
 }
 
 mod compose {

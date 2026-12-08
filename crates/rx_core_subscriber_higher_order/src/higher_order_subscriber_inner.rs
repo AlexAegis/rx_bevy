@@ -167,3 +167,107 @@ where
 		}
 	}
 }
+
+#[cfg(test)]
+mod test {
+	use std::sync::{
+		Arc, Mutex,
+		atomic::{AtomicUsize, Ordering},
+	};
+
+	use super::*;
+
+	#[derive(RxSubscriber)]
+	#[rx_in(usize)]
+	#[rx_in_error(&'static str)]
+	struct CountingErrorSubscriber {
+		errors: Arc<AtomicUsize>,
+		teardown: SubscriptionData,
+	}
+
+	impl RxObserver for CountingErrorSubscriber {
+		fn next(&mut self, _next: Self::In) {}
+
+		fn error(&mut self, _error: Self::InError) {
+			self.errors.fetch_add(1, Ordering::Relaxed);
+			self.unsubscribe();
+		}
+
+		fn complete(&mut self) {
+			self.unsubscribe();
+		}
+	}
+
+	impl SubscriptionLike for CountingErrorSubscriber {
+		fn is_closed(&self) -> bool {
+			self.teardown.is_closed()
+		}
+
+		fn unsubscribe(&mut self) {
+			self.teardown.unsubscribe();
+		}
+	}
+
+	impl TeardownCollection for CountingErrorSubscriber {
+		fn add_teardown(&mut self, teardown: Teardown) {
+			self.teardown.add_teardown(teardown);
+		}
+	}
+
+	#[test]
+	fn should_not_forward_error_when_state_already_errored_before_destination_closes() {
+		let errors = Arc::new(AtomicUsize::new(0));
+		let shared_destination = SharedSubscriber::new(CountingErrorSubscriber {
+			errors: errors.clone(),
+			teardown: SubscriptionData::default(),
+		});
+		let state = Arc::new(Mutex::new(HigherOrderSubscriberState::new(())));
+		{
+			let mut locked = state.lock_ignore_poison();
+			locked.non_completed_subscriptions = 1;
+			locked.non_unsubscribed_subscriptions = 1;
+			locked.downstream_error();
+		}
+
+		let mut inner = HigherOrderInnerSubscriber::new(
+			0,
+			shared_destination.clone(),
+			state.clone(),
+			|_| {},
+			|_| {},
+		);
+
+		inner.error("second");
+
+		assert!(inner.is_closed());
+		assert!(!shared_destination.is_closed());
+		assert_eq!(errors.load(Ordering::Relaxed), 0);
+
+		let errors_upstream = Arc::new(AtomicUsize::new(0));
+		let shared_destination_upstream = SharedSubscriber::new(CountingErrorSubscriber {
+			errors: errors_upstream.clone(),
+			teardown: SubscriptionData::default(),
+		});
+		let state_upstream = Arc::new(Mutex::new(HigherOrderSubscriberState::new(())));
+		{
+			let mut locked = state_upstream.lock_ignore_poison();
+			locked.non_completed_subscriptions = 1;
+			locked.non_unsubscribed_subscriptions = 1;
+			locked.upstream_error();
+		}
+
+		let mut inner_upstream = HigherOrderInnerSubscriber::new(
+			1,
+			shared_destination_upstream.clone(),
+			state_upstream,
+			|_| {},
+			|_| {},
+		);
+
+		inner_upstream.error("after_upstream");
+
+		assert!(inner_upstream.is_closed());
+		assert!(!shared_destination_upstream.is_closed());
+		assert_eq!(errors_upstream.load(Ordering::Relaxed), 0);
+	}
+}

@@ -261,3 +261,26 @@ fn should_not_complete_after_closing_in_next_for_reduce() {
 	let _s = just(1).reduce(|acc, v| acc + v, 0).take(1).subscribe(mock);
 	assert_no_post_close_or_double_complete(&take_collector);
 }
+
+#[test]
+fn should_not_complete_after_closing_in_next_for_single_item_iterator_on_tick() {
+	let mut executor = MockExecutor::default();
+	let scheduler = executor.get_scheduler_handle();
+
+	let (collector, dest) = make_unsubscribe_on_next_destination::<i32, Never>();
+	let sub = (1..=1)
+		.into_observable_on_every_nth_tick(
+			OnTickObservableOptions {
+				emit_at_every_nth_tick: 1,
+				start_on_subscribe: true,
+			},
+			scheduler.clone(),
+		)
+		.subscribe(dest);
+
+	assert!(sub.is_closed());
+	assert!(!scheduler.lock().has_actions());
+	executor.tick(std::time::Duration::from_millis(1));
+	assert!(executor.is_empty());
+	assert_no_post_close_after_unsubscribe(&collector);
+}

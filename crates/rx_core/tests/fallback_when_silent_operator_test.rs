@@ -1,4 +1,10 @@
-use std::time::Duration;
+use std::{
+	sync::{
+		Arc,
+		atomic::{AtomicUsize, Ordering},
+	},
+	time::Duration,
+};
 
 use rx_core::prelude::*;
 use rx_core_common::{Observable, SubscriberNotification};
@@ -138,6 +144,51 @@ fn should_close_when_unsubscribed() {
 
 	assert!(subscription.is_closed());
 	teardown_tracker.assert_was_torn_down();
+}
+
+#[test]
+fn should_not_schedule_or_emit_when_subscribed_with_closed_destination() {
+	let mut executor = MockExecutor::default();
+	let scheduler = executor.get_scheduler_handle();
+
+	let destination = MockObserver::<usize, &'static str>::default();
+	let notification_collector = destination.get_notification_collector();
+
+	let fallback_calls = Arc::new(AtomicUsize::new(0));
+	let fallback_calls_clone = fallback_calls.clone();
+
+	let source = PublishSubject::<usize, &'static str>::default();
+
+	let mut subscription = source
+		.clone()
+		.fallback_when_silent(
+			move |_, _, _| {
+				fallback_calls_clone.fetch_add(1, Ordering::Relaxed);
+				99
+			},
+			scheduler.clone(),
+		)
+		.take(0)
+		.subscribe(destination);
+
+	assert!(subscription.is_closed());
+	assert!(!scheduler.lock().has_actions());
+	assert!(executor.is_empty());
+
+	executor.tick(Duration::from_millis(16));
+	executor.tick(Duration::from_millis(16));
+
+	assert_eq!(fallback_calls.load(Ordering::Relaxed), 0);
+	assert!(executor.is_empty());
+
+	subscription.unsubscribe();
+
+	notification_collector.lock().assert_notifications(
+		"fallback_when_silent take(0)",
+		0,
+		[SubscriberNotification::Complete],
+		true,
+	);
 }
 
 #[test]

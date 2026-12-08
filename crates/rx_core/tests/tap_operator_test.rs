@@ -1,5 +1,9 @@
+use std::sync::{Arc, Mutex};
+
 use rx_core::prelude::*;
 use rx_core_common::{Observable, SubscriberNotification};
+use rx_core_operator_take::TakeSubscriber;
+use rx_core_operator_tap::{SharedTapDestination, TapSubscriber};
 use rx_core_testing::prelude::*;
 
 #[test]
@@ -143,6 +147,162 @@ fn should_compose() {
 	);
 
 	assert!(subscription.is_closed());
+}
+
+#[test]
+fn should_not_forward_to_tap_destination_when_destination_is_already_closed() {
+	let destination = MockObserver::<usize, &'static str>::default();
+	let notification_collector = destination.get_notification_collector();
+
+	let tap_destination = MockObserver::<usize, &'static str>::default();
+	let tap_notification_collector = tap_destination.get_notification_collector();
+
+	let mut subscriber = TapSubscriber::new(
+		TakeSubscriber::new(destination, 0),
+		SharedTapDestination::new(tap_destination),
+	);
+
+	assert!(subscriber.is_closed());
+	subscriber.next(1);
+	subscriber.error("boom");
+	subscriber.complete();
+
+	tap_notification_collector
+		.lock()
+		.assert_is_empty("tap already closed");
+	notification_collector.lock().assert_notifications(
+		"tap destination already closed",
+		0,
+		[SubscriberNotification::Complete],
+		true,
+	);
+}
+
+#[test]
+fn should_not_forward_to_destination_when_tap_closes_destination_during_callback() {
+	struct ClosingTapObserver {
+		target: Arc<Mutex<MockObserver<usize, &'static str>>>,
+		observed: MockObserver<usize, &'static str>,
+	}
+
+	impl WithPrimaryCategory for ClosingTapObserver {
+		type PrimaryCategory = PrimaryCategoryObserver;
+	}
+
+	impl ObserverInput for ClosingTapObserver {
+		type In = usize;
+		type InError = &'static str;
+	}
+
+	impl RxObserver for ClosingTapObserver {
+		fn next(&mut self, next: Self::In) {
+			self.observed.next(next);
+			self.target.unsubscribe();
+		}
+
+		fn error(&mut self, error: Self::InError) {
+			self.observed.error(error);
+			self.target.unsubscribe();
+		}
+
+		fn complete(&mut self) {
+			self.observed.complete();
+			self.target.unsubscribe();
+		}
+	}
+
+	{
+		let destination = MockObserver::<usize, &'static str>::default();
+		let collector = destination.get_notification_collector();
+		let shared_destination = Arc::new(Mutex::new(destination));
+		let tap_observer = MockObserver::<usize, &'static str>::default();
+		let tap_collector = tap_observer.get_notification_collector();
+
+		let mut source = PublishSubject::<usize, &'static str>::default();
+		let _sub = source
+			.clone()
+			.pipe(TapOperator::new(ClosingTapObserver {
+				target: shared_destination.clone(),
+				observed: tap_observer,
+			}))
+			.subscribe(shared_destination);
+
+		source.next(7);
+		tap_collector.lock().assert_notifications(
+			"tap close on next observer",
+			0,
+			[SubscriberNotification::Next(7)],
+			true,
+		);
+		collector.lock().assert_notifications(
+			"tap close on next destination",
+			0,
+			[SubscriberNotification::Unsubscribe],
+			true,
+		);
+	}
+
+	{
+		let destination = MockObserver::<usize, &'static str>::default();
+		let collector = destination.get_notification_collector();
+		let shared_destination = Arc::new(Mutex::new(destination));
+		let tap_observer = MockObserver::<usize, &'static str>::default();
+		let tap_collector = tap_observer.get_notification_collector();
+
+		let mut source = PublishSubject::<usize, &'static str>::default();
+		let _sub = source
+			.clone()
+			.pipe(TapOperator::new(ClosingTapObserver {
+				target: shared_destination.clone(),
+				observed: tap_observer,
+			}))
+			.subscribe(shared_destination);
+
+		source.error("boom");
+		tap_collector.lock().assert_notifications(
+			"tap close on error observer",
+			0,
+			[SubscriberNotification::Error("boom")],
+			true,
+		);
+		collector.lock().assert_notifications(
+			"tap close on error destination",
+			0,
+			[SubscriberNotification::Unsubscribe],
+			true,
+		);
+	}
+
+	{
+		let destination = MockObserver::<usize, &'static str>::default();
+		let collector = destination.get_notification_collector();
+		let shared_destination = Arc::new(Mutex::new(destination));
+		let tap_observer = MockObserver::<usize, &'static str>::default();
+		let tap_collector = tap_observer.get_notification_collector();
+
+		let mut source = PublishSubject::<usize, &'static str>::default();
+		let _sub = source
+			.clone()
+			.pipe(TapOperator::new(ClosingTapObserver {
+				target: shared_destination.clone(),
+				observed: tap_observer,
+			}))
+			.subscribe(shared_destination);
+
+		source.complete();
+		tap_collector.lock().assert_notifications(
+			"tap close on complete observer",
+			0,
+			[SubscriberNotification::Complete],
+			true,
+		);
+		collector.lock().assert_notifications(
+			"tap close on complete destination",
+			0,
+			[SubscriberNotification::Unsubscribe],
+			true,
+		);
+	}
 }
 
 mod contracts {
