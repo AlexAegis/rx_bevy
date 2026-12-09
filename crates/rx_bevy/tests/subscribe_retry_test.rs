@@ -187,3 +187,34 @@ fn should_despawn_and_report_missed_after_exhausting_retries() {
 		true,
 	);
 }
+
+#[test]
+fn should_not_double_unsubscribe_already_closed_destination_when_subscription_entity_is_despawned()
+{
+	MISSED_SUBSCRIBE_COUNT.with(|count| count.set(0));
+
+	let mut destination = MockObserver::<usize>::default();
+	let notifications = destination.get_notification_collector();
+	destination.unsubscribe();
+
+	let mut app = App::new();
+	app.set_error_handler(record_missed_subscribe);
+	app.init_resource::<Time<Virtual>>();
+	app.add_plugins((RxPlugin, RxSchedulerPlugin::<Update, Virtual>::default()));
+
+	let entity = app.world_mut().spawn_empty().id();
+	let subscription_entity = app.world_mut().commands().subscribe(entity, destination);
+	app.update();
+	assert!(app.world().get_entity(subscription_entity).is_ok());
+
+	app.world_mut().despawn(subscription_entity);
+	app.update();
+
+	notifications.lock().assert_notifications(
+		"despawned subscription entity with already closed destination",
+		0,
+		[SubscriberNotification::Unsubscribe],
+		true,
+	);
+	assert_eq!(MISSED_SUBSCRIBE_COUNT.with(Cell::get), 0);
+}

@@ -157,3 +157,145 @@ where
 		}
 	}
 }
+
+#[cfg(test)]
+mod test {
+	use std::sync::{
+		Arc,
+		atomic::{AtomicUsize, Ordering},
+	};
+
+	use bevy_app::{App, Update};
+	use bevy_time::{Time, Virtual};
+	use rx_core_common::{
+		Never, ObservableOutput, ObserverInput, PrimaryCategoryObservable,
+		PrimaryCategorySubscriber, RxObserver, SubscriptionData, Teardown, TeardownCollection,
+		UpgradeableObserver, WithPrimaryCategory,
+	};
+
+	use crate::{ObservableComponent, RxPlugin, RxSchedulerPlugin};
+
+	use super::*;
+
+	struct CountingObservable {
+		subscribes: Arc<AtomicUsize>,
+	}
+
+	impl WithPrimaryCategory for CountingObservable {
+		type PrimaryCategory = PrimaryCategoryObservable;
+	}
+
+	impl ObservableOutput for CountingObservable {
+		type Out = usize;
+		type OutError = Never;
+	}
+
+	impl Observable for CountingObservable {
+		type Subscription<Destination>
+			= SubscriptionData
+		where
+			Destination:
+				'static + rx_core_common::Subscriber<In = Self::Out, InError = Self::OutError>;
+
+		fn subscribe<Destination>(
+			&mut self,
+			_destination: Destination,
+		) -> Self::Subscription<Destination::Upgraded>
+		where
+			Destination: 'static + UpgradeableObserver<In = Self::Out, InError = Self::OutError>,
+		{
+			self.subscribes.fetch_add(1, Ordering::Relaxed);
+			SubscriptionData::default()
+		}
+	}
+
+	struct CountingObserver {
+		unsubscribes: Arc<AtomicUsize>,
+		teardown: SubscriptionData,
+	}
+
+	impl WithPrimaryCategory for CountingObserver {
+		type PrimaryCategory = PrimaryCategorySubscriber;
+	}
+
+	impl ObserverInput for CountingObserver {
+		type In = usize;
+		type InError = Never;
+	}
+
+	impl rx_core_common::ObserverUpgradesToSelf for CountingObserver {}
+
+	impl RxObserver for CountingObserver {
+		fn next(&mut self, _next: Self::In) {}
+
+		fn error(&mut self, _error: Self::InError) {}
+
+		fn complete(&mut self) {}
+	}
+
+	impl SubscriptionLike for CountingObserver {
+		fn is_closed(&self) -> bool {
+			self.teardown.is_closed()
+		}
+
+		fn unsubscribe(&mut self) {
+			self.unsubscribes.fetch_add(1, Ordering::Relaxed);
+			self.teardown.unsubscribe();
+		}
+	}
+
+	impl TeardownCollection for CountingObserver {
+		fn add_teardown(&mut self, teardown: Teardown) {
+			self.teardown.add_teardown(teardown);
+		}
+	}
+
+	#[test]
+	fn should_unsubscribe_open_and_skip_closed_destination_when_subscription_entity_is_despawned() {
+		let mut app = App::new();
+		app.init_resource::<Time<Virtual>>();
+		app.add_plugins((RxPlugin, RxSchedulerPlugin::<Update, Virtual>::default()));
+
+		let subscribes = Arc::new(AtomicUsize::new(0));
+		let observable_entity = app
+			.world_mut()
+			.spawn(ObservableComponent::new(CountingObservable {
+				subscribes: subscribes.clone(),
+			}))
+			.id();
+		app.update();
+
+		let open_unsubscribes = Arc::new(AtomicUsize::new(0));
+		let open_observer = CountingObserver {
+			unsubscribes: open_unsubscribes.clone(),
+			teardown: SubscriptionData::default(),
+		};
+		let (open_event, open_sub_entity) = {
+			let mut commands = app.world_mut().commands();
+			Subscribe::<usize, Never>::new(observable_entity, open_observer, &mut commands)
+		};
+		app.world_mut().flush();
+		app.world_mut().despawn(open_sub_entity);
+		app.world_mut().trigger(open_event);
+
+		assert_eq!(open_unsubscribes.load(Ordering::Relaxed), 1);
+		assert_eq!(subscribes.load(Ordering::Relaxed), 0);
+
+		let closed_unsubscribes = Arc::new(AtomicUsize::new(0));
+		let mut closed_observer = CountingObserver {
+			unsubscribes: closed_unsubscribes.clone(),
+			teardown: SubscriptionData::default(),
+		};
+		closed_observer.unsubscribe();
+		let (closed_event, closed_sub_entity) = {
+			let mut commands = app.world_mut().commands();
+			Subscribe::<usize, Never>::new(observable_entity, closed_observer, &mut commands)
+		};
+		app.world_mut().flush();
+		app.world_mut().despawn(closed_sub_entity);
+		app.world_mut().trigger(closed_event);
+
+		assert_eq!(closed_unsubscribes.load(Ordering::Relaxed), 1);
+		assert_eq!(subscribes.load(Ordering::Relaxed), 0);
+	}
+}

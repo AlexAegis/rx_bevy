@@ -322,4 +322,80 @@ mod test {
 			"Should apply the deferred unsubscribe once the lock is released"
 		);
 	}
+
+	#[test]
+	fn should_defer_and_drain_teardowns_while_subscription_is_locked() {
+		let mut shared = SharedSubscription::default();
+		let deferred_ran = Arc::new(AtomicBool::new(false));
+		let deferred_ran_cb = deferred_ran.clone();
+
+		let ran_while_locked = {
+			let sub_lock = shared.subscription.clone();
+			let _lock = sub_lock.lock_ignore_poison();
+			shared.add_fn(move || {
+				deferred_ran_cb.store(true, Ordering::Relaxed);
+			});
+			deferred_ran.load(Ordering::Relaxed)
+		};
+		assert!(!ran_while_locked);
+
+		shared.try_apply_deferred();
+		assert!(!deferred_ran.load(Ordering::Relaxed));
+
+		shared.unsubscribe();
+		assert!(deferred_ran.load(Ordering::Relaxed));
+
+		let mut shared_closed = SharedSubscription::default();
+		let deferred_closed_ran = Arc::new(AtomicBool::new(false));
+		let deferred_closed_ran_cb = deferred_closed_ran.clone();
+
+		{
+			let sub_lock = shared_closed.subscription.clone();
+			let mut lock = sub_lock.lock_ignore_poison();
+			shared_closed.add_fn(move || {
+				deferred_closed_ran_cb.store(true, Ordering::Relaxed);
+			});
+			lock.unsubscribe();
+		}
+
+		shared_closed.try_apply_deferred();
+		assert!(deferred_closed_ran.load(Ordering::Relaxed));
+	}
+
+	#[test]
+	fn should_unsubscribe_and_execute_teardown_when_subscription_mutex_is_poisoned() {
+		let mut poisoned = SharedSubscription::default();
+		let inner_ran = Arc::new(AtomicBool::new(false));
+		let inner_ran_cb = inner_ran.clone();
+		poisoned.add_fn(move || {
+			inner_ran_cb.store(true, Ordering::Relaxed);
+		});
+		let mutex = poisoned.subscription.clone();
+		let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+			let _guard = mutex.lock().unwrap();
+			panic!("poison shared subscription");
+		}));
+
+		let after_poison_ran = Arc::new(AtomicBool::new(false));
+		let after_poison_ran_cb = after_poison_ran.clone();
+		poisoned.add_fn(move || {
+			after_poison_ran_cb.store(true, Ordering::Relaxed);
+		});
+		assert!(inner_ran.load(Ordering::Relaxed));
+		assert!(after_poison_ran.load(Ordering::Relaxed));
+
+		let mut already_closed_poisoned = SharedSubscription::default();
+		let mutex_closed = already_closed_poisoned.subscription.clone();
+		let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+			let mut guard = mutex_closed.lock().unwrap();
+			guard.unsubscribe();
+			panic!("poison already closed shared subscription");
+		}));
+		let closed_after_poison_ran = Arc::new(AtomicBool::new(false));
+		let closed_after_poison_ran_cb = closed_after_poison_ran.clone();
+		already_closed_poisoned.add_fn(move || {
+			closed_after_poison_ran_cb.store(true, Ordering::Relaxed);
+		});
+		assert!(closed_after_poison_ran.load(Ordering::Relaxed));
+	}
 }

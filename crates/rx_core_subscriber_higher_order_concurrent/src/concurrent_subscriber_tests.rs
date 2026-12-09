@@ -1,5 +1,8 @@
 use core::num::NonZero;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+	Arc, Mutex,
+	atomic::{AtomicUsize, Ordering},
+};
 
 use rx_core_common::{
 	ErasedSubscriber, LockWithPoisonBehavior, Observable, ObservableOutput,
@@ -8,7 +11,7 @@ use rx_core_common::{
 };
 use rx_core_macro_subscriber_derive::RxSubscriber;
 
-use super::ConcurrentSubscriber;
+use super::{ConcurrentSubscriber, create_inner_subscription};
 
 #[derive(RxSubscriber)]
 #[rx_in(usize)]
@@ -94,6 +97,10 @@ impl ManualAsyncObservable {
 enum TestInnerObservable {
 	Async(ManualAsyncObservable),
 	SyncJust(usize),
+	ClosedSubOnly {
+		subscribes: Arc<AtomicUsize>,
+		retained: Arc<Mutex<Vec<ErasedSubscriber<usize, &'static str>>>>,
+	},
 }
 
 impl WithPrimaryCategory for TestInnerObservable {
@@ -142,6 +149,18 @@ impl Observable for TestInnerObservable {
 				sub.unsubscribe();
 				sub
 			}
+			TestInnerObservable::ClosedSubOnly {
+				subscribes,
+				retained,
+			} => {
+				subscribes.fetch_add(1, Ordering::Relaxed);
+				retained
+					.lock_ignore_poison()
+					.push(ErasedSubscriber::new(destination.upgrade()));
+				let mut sub = SubscriptionData::default();
+				sub.unsubscribe();
+				sub
+			}
 		}
 	}
 }
@@ -182,4 +201,59 @@ fn should_empty_inner_subscriptions_slab_after_1000_async_and_1000_sync_inners()
 	assert!(subscriber.is_closed());
 	assert!(*completed.lock_ignore_poison());
 	assert_eq!(received.lock_ignore_poison().len(), 2000);
+}
+
+#[test]
+fn should_clean_up_placeholder_when_create_inner_sees_closed_downstream_or_closed_sub() {
+	let (destination, _received, _completed) = SinkSubscriber::new();
+	let mut subscriber =
+		ConcurrentSubscriber::<TestInnerObservable, _>::new(destination, NonZero::<usize>::MIN);
+
+	let closed_sub_calls = Arc::new(AtomicUsize::new(0));
+	let retained = Arc::new(Mutex::new(Vec::new()));
+	subscriber.next(TestInnerObservable::ClosedSubOnly {
+		subscribes: closed_sub_calls.clone(),
+		retained: retained.clone(),
+	});
+	assert_eq!(closed_sub_calls.load(Ordering::Relaxed), 1);
+	assert!(
+		subscriber
+			.inner_subscriptions
+			.lock_ignore_poison()
+			.slab
+			.is_empty()
+	);
+	retained.lock_ignore_poison().clear();
+
+	subscriber.unsubscribe();
+	let skipped_calls = Arc::new(AtomicUsize::new(0));
+	let skipped_retained = Arc::new(Mutex::new(Vec::new()));
+	{
+		let mut state_lock = subscriber.state.lock_ignore_poison();
+		state_lock.non_completed_subscriptions += 1;
+		state_lock.non_unsubscribed_subscriptions += 1;
+	}
+	create_inner_subscription(
+		TestInnerObservable::ClosedSubOnly {
+			subscribes: skipped_calls.clone(),
+			retained: skipped_retained,
+		},
+		subscriber.state.clone(),
+		subscriber.inner_subscriptions.clone(),
+		subscriber.shared_destination.clone(),
+		subscriber.outer_teardown.clone(),
+		NonZero::<usize>::MIN,
+	);
+
+	assert_eq!(skipped_calls.load(Ordering::Relaxed), 0);
+	assert!(
+		subscriber
+			.inner_subscriptions
+			.lock_ignore_poison()
+			.slab
+			.is_empty()
+	);
+	let state_lock = subscriber.state.lock_ignore_poison();
+	assert_eq!(state_lock.non_completed_subscriptions, 0);
+	assert_eq!(state_lock.non_unsubscribed_subscriptions, 0);
 }

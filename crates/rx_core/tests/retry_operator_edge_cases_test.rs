@@ -256,3 +256,60 @@ fn should_unwind_without_deadlocking_when_pending_retry_teardown_resubscribes() 
 	);
 	assert_eq!(*reentered_values.lock().unwrap(), vec![1]);
 }
+
+#[test]
+fn should_skip_source_when_destination_is_already_closed_or_pending_retry_is_cancelled() {
+	let pre_closed_attempts = Arc::new(AtomicUsize::new(0));
+	let pre_closed_attempts_cb = pre_closed_attempts.clone();
+	let pre_closed_dest = MockObserver::<usize, &'static str>::default();
+	let pre_closed_collector = pre_closed_dest.get_notification_collector();
+
+	let pre_closed_sub = deferred_observable(move || {
+		pre_closed_attempts_cb.fetch_add(1, Ordering::Relaxed);
+		throw("boom").map_never()
+	})
+	.retry(2)
+	.take(0)
+	.subscribe(pre_closed_dest);
+
+	assert!(pre_closed_sub.is_closed());
+	assert_eq!(pre_closed_attempts.load(Ordering::Relaxed), 0);
+	pre_closed_collector.lock().assert_notifications(
+		"retry - pre-closed destination",
+		0,
+		[SubscriberNotification::Complete],
+		true,
+	);
+
+	let reentrant_attempts = Arc::new(AtomicUsize::new(0));
+	let reentrant_attempts_cb = reentrant_attempts.clone();
+	let mut retried = deferred_observable(move || {
+		let attempt = reentrant_attempts_cb.fetch_add(1, Ordering::Relaxed);
+		just(attempt).map_never::<&'static str>()
+	})
+	.retry(1);
+
+	let mut retried_in_cb = retried.clone();
+	let pending_dest = MockObserver::<usize, &'static str>::default();
+	let pending_collector = pending_dest.get_notification_collector();
+	let pending_dest_slot = Arc::new(Mutex::new(Some(pending_dest)));
+
+	let _outer = retried.subscribe(FnObserver::new(
+		move |_| {
+			if let Some(dest) = pending_dest_slot.lock().unwrap().take() {
+				let mut pending_sub = retried_in_cb.subscribe(dest);
+				pending_sub.unsubscribe();
+			}
+		},
+		|_| {},
+		|| {},
+	));
+
+	assert_eq!(reentrant_attempts.load(Ordering::Relaxed), 1);
+	pending_collector.lock().assert_notifications(
+		"retry - cancelled pending reentrant subscribe",
+		0,
+		[SubscriberNotification::Unsubscribe],
+		true,
+	);
+}

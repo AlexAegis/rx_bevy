@@ -210,7 +210,7 @@ mod test {
 	};
 	use rx_core_testing::{MockExecutor, MockObserver};
 
-	use super::ObserveOnSubscriber;
+	use super::{ObserveOnSubscriber, UpstreamStatus};
 
 	#[test]
 	fn should_keep_scheduled_work_counter_at_zero_after_next_complete_and_tick() {
@@ -242,5 +242,23 @@ mod test {
 			],
 			true,
 		);
+	}
+
+	#[test]
+	fn should_keep_upstream_status_open_when_complete_or_unsubscribe_runs_on_closed_destination() {
+		let executor = MockExecutor::default();
+		let scheduler = executor.get_scheduler_handle();
+
+		let mut complete_dest = MockObserver::<usize, &'static str>::default();
+		complete_dest.unsubscribe();
+		let mut complete_sub = ObserveOnSubscriber::new(complete_dest, scheduler.clone());
+		complete_sub.complete();
+		assert!(complete_sub.state.lock_ignore_poison().upstream_status == UpstreamStatus::Open);
+
+		let mut unsub_dest = MockObserver::<usize, &'static str>::default();
+		unsub_dest.unsubscribe();
+		let mut unsub_sub = ObserveOnSubscriber::new(unsub_dest, scheduler);
+		unsub_sub.unsubscribe();
+		assert!(unsub_sub.state.lock_ignore_poison().upstream_status == UpstreamStatus::Open);
 	}
 }
