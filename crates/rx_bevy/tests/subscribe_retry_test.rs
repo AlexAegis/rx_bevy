@@ -218,3 +218,19 @@ fn should_not_double_unsubscribe_already_closed_destination_when_subscription_en
 	);
 	assert_eq!(MISSED_SUBSCRIBE_COUNT.with(Cell::get), 0);
 }
+
+#[test]
+fn should_despawn_abandoned_unfinished_subscription_without_pending_retry() {
+	let mut app = App::new();
+	app.init_resource::<Time<Virtual>>();
+	app.add_plugins((RxPlugin, RxSchedulerPlugin::<Update, Virtual>::default()));
+
+	let subscription_entity = app.world_mut().spawn(UnfinishedSubscription).id();
+
+	app.update();
+
+	assert!(
+		app.world().get_entity(subscription_entity).is_err(),
+		"abandoned UnfinishedSubscription without PendingSubscribeRetry should be despawned in Last"
+	);
+}

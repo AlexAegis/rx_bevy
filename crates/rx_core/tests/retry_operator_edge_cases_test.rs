@@ -313,3 +313,36 @@ fn should_skip_source_when_destination_is_already_closed_or_pending_retry_is_can
 		true,
 	);
 }
+
+#[test]
+fn should_ignore_stale_signals_and_skip_retry_after_downstream_closes_during_next() {
+	let attempts = Arc::new(AtomicUsize::new(0));
+	let attempts_cb = attempts.clone();
+	let destination = MockObserver::<usize, &'static str>::default();
+	let notifications = destination.get_notification_collector();
+
+	let subscription = CreateObservable::new(
+		move |dest: &mut dyn Subscriber<In = usize, InError = &'static str>| {
+			attempts_cb.fetch_add(1, Ordering::Relaxed);
+			dest.next(1);
+			dest.next(2);
+			dest.error("stale boom");
+			dest.complete();
+		},
+	)
+	.retry(2)
+	.take(1)
+	.subscribe(destination);
+
+	assert!(subscription.is_closed());
+	assert_eq!(attempts.load(Ordering::Relaxed), 1);
+	notifications.lock().assert_notifications(
+		"retry - stale signals after take(1) close",
+		0,
+		[
+			SubscriberNotification::Next(1),
+			SubscriberNotification::Complete,
+		],
+		true,
+	);
+}

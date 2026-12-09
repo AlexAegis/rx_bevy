@@ -76,6 +76,41 @@ fn should_delay_subscription_until_the_delay_elapses() {
 }
 
 #[test]
+fn should_anchor_subscribe_delay_to_nonzero_scheduler_clock() {
+	let mut executor = MockExecutor::default();
+	let scheduler = executor.get_scheduler_handle();
+
+	executor.tick(Duration::from_millis(500));
+
+	let destination = MockObserver::<usize, &'static str>::default();
+	let notification_collector = destination.get_notification_collector();
+
+	let mut source = PublishSubject::<usize, &'static str>::default();
+	let mut subscription = source
+		.clone()
+		.subscribe_on_with_delay(Duration::from_millis(500), scheduler)
+		.subscribe(destination);
+
+	executor.tick(Duration::from_millis(499));
+	source.next(1);
+	notification_collector
+		.lock()
+		.assert_is_empty("subscribe_on nonzero start before delay");
+
+	executor.tick(Duration::from_millis(1));
+	source.next(2);
+	notification_collector.lock().assert_notifications(
+		"subscribe_on nonzero start after delay",
+		0,
+		[SubscriberNotification::Next(2)],
+		true,
+	);
+
+	subscription.unsubscribe();
+	assert!(executor.is_empty());
+}
+
+#[test]
 fn should_cancel_scheduled_subscription_when_unsubscribed_early() {
 	let mut executor = MockExecutor::default();
 	let scheduler = executor.get_scheduler_handle();

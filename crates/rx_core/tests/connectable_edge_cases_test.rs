@@ -5,6 +5,7 @@ use std::sync::{
 
 use rx_core::prelude::*;
 use rx_core_common::Teardown;
+use rx_core_testing::prelude::*;
 
 struct TrackingSubscription {
 	closed: Arc<AtomicBool>,
@@ -252,4 +253,41 @@ fn should_skip_cancelled_queued_reconnect_and_return_false_when_disconnecting_id
 	assert_eq!(*observed.lock().unwrap(), vec![1]);
 	assert!(!connectable.is_connected());
 	assert!(!connectable.disconnect());
+}
+
+#[test]
+fn should_clean_up_open_in_flight_handle_when_source_subscribe_panics() {
+	let in_flight_teardown_ran = Arc::new(AtomicBool::new(false));
+	let in_flight_teardown_ran_cb = in_flight_teardown_ran.clone();
+	let mut sub_panic_connectable = ConnectableObservable::new(
+		CreateObservable::new(
+			move |dest: &mut dyn Subscriber<In = usize, InError = Never>| {
+				dest.next(1);
+				panic!("subscribe panic with open in-flight handle");
+			},
+		),
+		ConnectableOptions::<ProvideWithDefault<PublishSubject<usize, Never>>>::default(),
+	);
+	let mut sub_panic_in_next = sub_panic_connectable.clone();
+	let _s3 = sub_panic_connectable.subscribe(FnObserver::new(
+		move |_| {
+			let mut in_flight = sub_panic_in_next.connect();
+			let ran = in_flight_teardown_ran_cb.clone();
+			in_flight.add_fn(move || {
+				ran.store(true, Ordering::Relaxed);
+			});
+		},
+		|_| {},
+		|| {},
+	));
+
+	let mut sub_panic_for_call = sub_panic_connectable.clone();
+	let res3 = mute_panic(|| {
+		std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+			let _ = sub_panic_for_call.connect();
+		}))
+	});
+	assert!(res3.is_err());
+	assert!(in_flight_teardown_ran.load(Ordering::Relaxed));
+	assert!(!sub_panic_connectable.is_connected());
 }

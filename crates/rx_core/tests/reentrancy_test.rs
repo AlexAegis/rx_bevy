@@ -112,18 +112,25 @@ fn shared_subscription_allows_reentrant_add_teardown_in_unsubscribe() {
 	let mut shared_in_teardown = shared.clone();
 	let nested_teardown_ran = Arc::new(AtomicBool::new(false));
 	let nested_teardown_ran_clone = nested_teardown_ran.clone();
+	let ran_immediately = Arc::new(AtomicBool::new(false));
+	let ran_immediately_clone = ran_immediately.clone();
 
 	shared.add_fn(move || {
 		let nested_teardown_inner = nested_teardown_ran_clone.clone();
 		shared_in_teardown.add_fn(move || {
 			nested_teardown_inner.store(true, Ordering::Relaxed);
 		});
+		ran_immediately_clone.store(
+			nested_teardown_ran_clone.load(Ordering::Relaxed),
+			Ordering::Relaxed,
+		);
 	});
 
 	shared.unsubscribe();
 
 	assert!(shared.is_closed());
 	assert!(nested_teardown_ran.load(Ordering::Relaxed));
+	assert!(ran_immediately.load(Ordering::Relaxed));
 }
 
 #[test]
@@ -358,4 +365,28 @@ fn subscribe_on_allows_reentrant_subscribe_without_deadlock() {
 	assert_eq!(*observed.lock().unwrap(), vec![77, 154]);
 	assert!(scheduler.lock().pending.is_empty());
 	drop(nested_sub_holder);
+}
+
+#[test]
+fn shared_subscriber_allows_reentrant_add_teardown_in_unsubscribe() {
+	let subscriber_teardown_ran = Arc::new(AtomicBool::new(false));
+	let subscriber_teardown_ran_cb = subscriber_teardown_ran.clone();
+	let ran_immediately = Arc::new(AtomicBool::new(false));
+	let ran_immediately_cb = ran_immediately.clone();
+	let mut shared_subscriber = SharedSubscriber::new(MockObserver::<usize>::default());
+	let mut shared_subscriber_in_cb = shared_subscriber.clone();
+	shared_subscriber.add_fn(move || {
+		let ran = subscriber_teardown_ran_cb.clone();
+		shared_subscriber_in_cb.add_fn(move || {
+			ran.store(true, Ordering::Relaxed);
+		});
+		ran_immediately_cb.store(
+			subscriber_teardown_ran_cb.load(Ordering::Relaxed),
+			Ordering::Relaxed,
+		);
+	});
+	shared_subscriber.unsubscribe();
+	assert!(shared_subscriber.is_closed());
+	assert!(subscriber_teardown_ran.load(Ordering::Relaxed));
+	assert!(ran_immediately.load(Ordering::Relaxed));
 }

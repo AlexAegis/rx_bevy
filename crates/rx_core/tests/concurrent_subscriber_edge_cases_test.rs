@@ -162,3 +162,47 @@ fn should_not_subscribe_queued_inner_when_take_1_closes_downstream_limit_1() {
 fn should_not_subscribe_queued_inner_when_take_1_closes_downstream_limit_2() {
 	assert_take_one_skips_and_drops_queued(2);
 }
+
+#[test]
+fn should_ignore_outer_next_after_outer_complete_while_inner_is_active_and_error_after_close() {
+	let destination = MockObserver::<usize, &'static str>::default();
+	let notifications = destination.get_notification_collector();
+	let mut subscriber = ConcurrentSubscriber::<_, _>::new(destination, NonZero::new(2).unwrap());
+
+	let canary = Arc::new(());
+	let active_sub_count = Arc::new(AtomicUsize::new(0));
+	let stale_sub_count = Arc::new(AtomicUsize::new(0));
+
+	let mut active = PublishSubject::<usize, &'static str>::default();
+	subscriber.next(tracked_inner(
+		active.clone(),
+		active_sub_count.clone(),
+		canary.clone(),
+	));
+	subscriber.complete();
+	assert!(!subscriber.is_closed());
+
+	let stale = PublishSubject::<usize, &'static str>::default();
+	subscriber.next(tracked_inner(
+		stale,
+		stale_sub_count.clone(),
+		canary.clone(),
+	));
+	assert_eq!(active_sub_count.load(Ordering::Relaxed), 1);
+	assert_eq!(stale_sub_count.load(Ordering::Relaxed), 0);
+
+	active.next(10);
+	active.complete();
+	assert!(subscriber.is_closed());
+
+	subscriber.error("stale outer error");
+	notifications.lock().assert_notifications(
+		"concurrent_subscriber - ignore outer next after complete and error after close",
+		0,
+		[
+			SubscriberNotification::Next(10),
+			SubscriberNotification::Complete,
+		],
+		true,
+	);
+}

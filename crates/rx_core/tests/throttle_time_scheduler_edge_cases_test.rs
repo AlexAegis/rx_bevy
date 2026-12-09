@@ -350,3 +350,70 @@ fn should_cancel_scheduled_work_when_destination_closes_during_schedule_work() {
 	assert_eq!(next_calls.load(Ordering::Relaxed), 0);
 	assert_eq!(cancel_calls.load(Ordering::Relaxed), 1);
 }
+
+#[test]
+fn should_ignore_signals_after_downstream_closes_and_preserve_pending_trailing_after_complete_unsubscribe()
+ {
+	let mut executor = MockExecutor::default();
+	let scheduler = executor.get_scheduler_handle();
+
+	let take_dest = MockObserver::<usize, &'static str>::default();
+	let take_notifications = take_dest.get_notification_collector();
+	let _take_sub = CreateObservable::new(
+		|dest: &mut dyn Subscriber<In = usize, InError = &'static str>| {
+			dest.next(1);
+			dest.next(2);
+			dest.error("stale boom");
+			dest.complete();
+		},
+	)
+	.throttle_time(
+		ThrottleTimeOptions::new(Duration::from_millis(100))
+			.with_output(ThrottleOutputBehavior::LeadingOnly),
+		scheduler.clone(),
+	)
+	.take(1)
+	.subscribe(take_dest);
+
+	take_notifications.lock().assert_notifications(
+		"throttle_time - stale signals after take(1) close",
+		0,
+		[
+			SubscriberNotification::Next(1),
+			SubscriberNotification::Complete,
+		],
+		true,
+	);
+	assert!(executor.is_empty());
+
+	let trailing_dest = MockObserver::<usize, &'static str>::default();
+	let trailing_notifications = trailing_dest.get_notification_collector();
+	let _trailing_sub = CreateObservable::new(
+		|dest: &mut dyn Subscriber<In = usize, InError = &'static str>| {
+			dest.next(7);
+			dest.complete();
+			dest.next(8);
+			dest.error("after complete");
+			dest.complete();
+			dest.unsubscribe();
+		},
+	)
+	.throttle_time(
+		ThrottleTimeOptions::new(Duration::from_millis(100))
+			.with_output(ThrottleOutputBehavior::TrailingOnly),
+		scheduler,
+	)
+	.subscribe(trailing_dest);
+
+	executor.tick(Duration::from_millis(100));
+	assert!(executor.is_empty());
+	trailing_notifications.lock().assert_notifications(
+		"throttle_time - complete then unsubscribe preserves pending trailing",
+		0,
+		[
+			SubscriberNotification::Next(7),
+			SubscriberNotification::Complete,
+		],
+		true,
+	);
+}
