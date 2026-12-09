@@ -274,9 +274,10 @@ where
 
 		if should_schedule {
 			self.schedule_throttle_work();
+			let destination_closed = self.destination.is_closed();
 			let should_cancel = {
 				let mut state = self.state.lock_ignore_poison();
-				if self.destination.is_closed() {
+				if destination_closed {
 					state.clear_throttle();
 					true
 				} else {
