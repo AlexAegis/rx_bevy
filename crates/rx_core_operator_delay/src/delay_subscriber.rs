@@ -83,10 +83,6 @@ where
 {
 	#[inline]
 	fn next(&mut self, next: Self::In) {
-		if self.is_closed() {
-			return;
-		}
-
 		let mut destination = self.destination.clone();
 		let state = self.state.clone();
 
@@ -101,9 +97,7 @@ where
 
 		scheduler.schedule_delayed_work(
 			move |_, _| {
-				if !destination.is_closed() {
-					destination.next(next);
-				}
+				destination.next(next);
 
 				let terminal_action = {
 					let mut locked_state = state.lock_ignore_poison();
@@ -121,12 +115,8 @@ where
 				};
 
 				match terminal_action {
-					Some(UpstreamState::Completed) if !destination.is_closed() => {
-						destination.complete();
-					}
-					Some(UpstreamState::Unsubscribed) if !destination.is_closed() => {
-						destination.unsubscribe();
-					}
+					Some(UpstreamState::Completed) => destination.complete(),
+					Some(UpstreamState::Unsubscribed) => destination.unsubscribe(),
 					_ => {}
 				}
 			},
@@ -150,7 +140,7 @@ where
 			}
 		};
 
-		if should_error && !self.destination.is_closed() {
+		if should_error {
 			self.destination.error(error);
 		}
 	}
@@ -167,7 +157,7 @@ where
 			}
 		};
 
-		if should_complete_now && !self.destination.is_closed() {
+		if should_complete_now {
 			self.destination.complete();
 		}
 	}
@@ -194,7 +184,7 @@ where
 			}
 		};
 
-		if should_unsubscribe_now && !self.destination.is_closed() {
+		if should_unsubscribe_now {
 			self.destination.unsubscribe();
 		}
 	}

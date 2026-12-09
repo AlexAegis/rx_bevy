@@ -127,9 +127,7 @@ where
 		};
 
 		if let Some(error) = self.take_either_error() {
-			if !self.is_closed() {
-				self.destination.error(error);
-			}
+			self.destination.error(error);
 			return;
 		}
 

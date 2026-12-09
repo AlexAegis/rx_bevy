@@ -5,9 +5,9 @@ use std::{
 };
 
 use rx_core_common::{
-	PhantomInvariant, RxObserver, Scheduler, SchedulerHandle, SchedulerScheduleWorkExtension,
-	SharedSubscriber, Signal, Subscriber, SubscriptionLike, Teardown, WorkCancellationId,
-	WorkResult, WorkTick,
+	LockWithPoisonBehavior, PhantomInvariant, RxObserver, Scheduler, SchedulerHandle,
+	SchedulerScheduleWorkExtension, SharedSubscriber, Signal, Subscriber, SubscriptionLike,
+	Teardown, WorkCancellationId, WorkResult, WorkTick,
 };
 use rx_core_macro_subscriber_derive::RxSubscriber;
 
@@ -87,9 +87,7 @@ where
 					}
 
 					let next = {
-						let Ok(mut state) = shared_state_clone.lock() else {
-							return WorkResult::Done;
-						};
+						let mut state = shared_state_clone.lock_ignore_poison();
 
 						let now = tick.now();
 						let delta = last_now
@@ -157,7 +155,7 @@ where
 {
 	#[inline]
 	fn next(&mut self, next: Self::In) {
-		let mut state = self.shared_state.lock().unwrap_or_else(|p| p.into_inner());
+		let mut state = self.shared_state.lock_ignore_poison();
 		state.is_getting_activated = next.activated;
 
 		if let Some(envelope_change) = next.envelope_changes {

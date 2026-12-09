@@ -177,11 +177,7 @@ where
 						self.state.unsubscribe();
 					}
 				}
-				SubscriberNotification::Error(_) => {
-					if !self.state.is_closed() {
-						self.state.error();
-					}
-				}
+				SubscriberNotification::Error(_) => {}
 			}
 		}
 	}

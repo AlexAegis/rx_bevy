@@ -2,9 +2,9 @@ use core::marker::PhantomData;
 use std::sync::{Arc, Mutex};
 
 use rx_core_common::{
-	PhantomInvariant, RxObserver, Scheduler, SchedulerHandle, SchedulerScheduleWorkExtension,
-	SharedSubscriber, Signal, Subscriber, SubscriptionLike, Teardown, WorkCancellationId,
-	WorkContextProvider, WorkResult,
+	LockWithPoisonBehavior, PhantomInvariant, RxObserver, Scheduler, SchedulerHandle,
+	SchedulerScheduleWorkExtension, SharedSubscriber, Signal, Subscriber, SubscriptionLike,
+	Teardown, WorkCancellationId, WorkContextProvider, WorkResult,
 };
 use rx_core_macro_subscriber_derive::RxSubscriber;
 
@@ -83,11 +83,10 @@ where
 						return WorkResult::Done;
 					}
 
-					let observed_next = {
-						let mut state =
-							shared_state_clone.lock().unwrap_or_else(|a| a.into_inner());
-						state.next_observed_this_tick.take()
-					};
+					let observed_next = shared_state_clone
+						.lock_ignore_poison()
+						.next_observed_this_tick
+						.take();
 
 					let next = observed_next.unwrap_or_else(|| fallback(tick, context, index));
 					index += 1;
@@ -127,11 +126,7 @@ where
 {
 	#[inline]
 	fn next(&mut self, next: Self::In) {
-		let mut scheduler_state = self
-			.state
-			.lock()
-			.unwrap_or_else(|poison_error| poison_error.into_inner());
-		scheduler_state.next_observed_this_tick = Some(next);
+		self.state.lock_ignore_poison().next_observed_this_tick = Some(next);
 	}
 
 	#[inline]

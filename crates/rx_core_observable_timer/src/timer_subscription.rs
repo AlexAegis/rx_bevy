@@ -50,12 +50,8 @@ where
 
 			scheduler_lock.schedule_delayed_work(
 				move |_, _| {
-					if !destination_clone.is_closed() {
-						destination_clone.next(());
-					}
-					if !destination_clone.is_closed() {
-						destination_clone.complete();
-					}
+					destination_clone.next(());
+					destination_clone.complete();
 				},
 				duration,
 				cancellation_id,
