@@ -99,17 +99,17 @@ where
 		let remaining_retries = self.retries_remaining;
 
 		if has_matching_subscribe_observer {
-			if let Ok(mut entity) = world.get_entity_mut(subscription_entity) {
-				entity.remove::<PendingSubscribeRetry>();
-			}
+			world
+				.entity_mut(subscription_entity)
+				.remove::<PendingSubscribeRetry>();
 			world.trigger(self.event);
 			Ok(())
 		} else if world.contains_resource::<SubscribesToRetry>() {
 			match self.retry() {
 				Ok(command_to_retry) => {
-					if let Ok(mut entity) = world.get_entity_mut(subscription_entity) {
-						entity.insert(PendingSubscribeRetry);
-					}
+					world
+						.entity_mut(subscription_entity)
+						.insert(PendingSubscribeRetry);
 					debug!(
 						"Retrying {} {}...",
 						ShortName::of::<Self>(),

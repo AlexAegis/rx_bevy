@@ -236,7 +236,7 @@ where
 {
 	#[inline]
 	fn next(&mut self, next: Self::In) {
-		if self.is_closed() {
+		if self.destination.is_closed() {
 			return;
 		}
 
@@ -251,9 +251,7 @@ where
 					let leading_value = if self.options.output_behavior.emits_leading() {
 						Some(next)
 					} else {
-						if self.options.output_behavior.emits_trailing() {
-							state.last_value = Some(next);
-						}
+						state.last_value = Some(next);
 						None
 					};
 					(true, leading_value)
@@ -268,9 +266,7 @@ where
 					state.window = ThrottleWindowState::Active {
 						deadline: Some(state.last_tick_time.saturating_add(self.options.duration)),
 					};
-					if self.options.output_behavior.emits_trailing() {
-						state.last_value = Some(next);
-					}
+					state.last_value = Some(next);
 					(false, None)
 				}
 			}
@@ -306,7 +302,7 @@ where
 
 	#[inline]
 	fn error(&mut self, error: Self::InError) {
-		if self.is_closed() {
+		if self.destination.is_closed() {
 			return;
 		}
 
@@ -324,7 +320,7 @@ where
 
 	#[inline]
 	fn complete(&mut self) {
-		if self.is_closed() {
+		if self.destination.is_closed() {
 			return;
 		}
 
@@ -367,7 +363,7 @@ where
 	}
 
 	fn unsubscribe(&mut self) {
-		if self.is_closed() {
+		if self.destination.is_closed() {
 			return;
 		}
 

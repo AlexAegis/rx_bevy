@@ -156,11 +156,9 @@ fn execute_attempts<Source, Destination>(
 	Destination: 'static + Subscriber<In = Source::Out, InError = Source::OutError>,
 {
 	loop {
-		if pending_error.is_some() {
+		if let Some(error) = pending_error.take() {
 			if retries_used >= context.max_retries {
-				if let Some(error) = pending_error.take() {
-					shared_destination.error(error);
-				}
+				shared_destination.error(error);
 				shared_destination.unsubscribe();
 				context.outer_subscription.unsubscribe();
 				break;

@@ -90,32 +90,29 @@ where
 		.into());
 	};
 
-	let mut subscription = observable_component.subscribe(destination);
+	let subscription = observable_component.subscribe(destination);
 
-	if let Ok(mut subscription_entity_commands) = commands.get_entity(event.subscription_entity) {
-		if !subscription.is_closed() {
-			// Instead of spawning a new entity here, a pre-spawned one is used that the user
-			// already has access to.
-			// It also already contains the [SubscriptionSchedule] component.
-			subscription_entity_commands.try_insert((
-				SubscriptionComponent::new_despawn_on_unsubscribe(
-					subscription.into_shared(),
-					event.subscription_entity,
-					rx_schedule_despawn.handle(),
-				),
-				SubscriptionOf::<O>::new(event.observable_entity),
-			));
-		} else {
-			// The subscription is already closed, despawn the pre-spawned subscription entity
-			subscription_entity_commands.try_despawn();
-		}
-
-		// Marks the subscription entity as "finished".
-		// An "unfinished" subscription entity would be immediately despawned.
-		subscription_entity_commands.try_remove::<UnfinishedSubscription>();
-	} else if !subscription.is_closed() {
-		subscription.unsubscribe();
+	let mut subscription_entity_commands = commands.entity(event.subscription_entity);
+	if !subscription.is_closed() {
+		// Instead of spawning a new entity here, a pre-spawned one is used that the user
+		// already has access to.
+		// It also already contains the [SubscriptionSchedule] component.
+		subscription_entity_commands.try_insert((
+			SubscriptionComponent::new_despawn_on_unsubscribe(
+				subscription.into_shared(),
+				event.subscription_entity,
+				rx_schedule_despawn.handle(),
+			),
+			SubscriptionOf::<O>::new(event.observable_entity),
+		));
+	} else {
+		// The subscription is already closed, despawn the pre-spawned subscription entity
+		subscription_entity_commands.try_despawn();
 	}
+
+	// Marks the subscription entity as "finished".
+	// An "unfinished" subscription entity would be immediately despawned.
+	subscription_entity_commands.try_remove::<UnfinishedSubscription>();
 
 	Ok(())
 }
