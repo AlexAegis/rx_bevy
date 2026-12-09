@@ -59,41 +59,6 @@ where
 			Unsubscribe(S),
 		}
 
-		struct AttachPendingGuard<'a, S>
-		where
-			S: SubscriptionWithTeardown,
-		{
-			handle: &'a Arc<Mutex<ConnectionSlot<S>>>,
-			armed: bool,
-		}
-
-		impl<S> Drop for AttachPendingGuard<'_, S>
-		where
-			S: SubscriptionWithTeardown,
-		{
-			fn drop(&mut self) {
-				if !self.armed {
-					return;
-				}
-				let remaining_teardowns = {
-					let mut slot = self.handle.lock_ignore_poison();
-					match std::mem::replace(&mut *slot, ConnectionSlot::Closed) {
-						ConnectionSlot::Pending(teardowns) => Some(teardowns),
-						ConnectionSlot::Active(existing) => {
-							*slot = ConnectionSlot::Active(existing);
-							None
-						}
-						ConnectionSlot::Closed => None,
-					}
-				};
-				if let Some(teardowns) = remaining_teardowns {
-					for teardown in teardowns {
-						teardown.execute();
-					}
-				}
-			}
-		}
-
 		loop {
 			let step = {
 				let mut slot = self.handle.lock_ignore_poison();
@@ -109,25 +74,18 @@ where
 							ActivationStep::AttachPending(subscription, teardowns)
 						}
 					}
-					ConnectionSlot::Active(existing) => {
-						*slot = ConnectionSlot::Active(existing);
+					ConnectionSlot::Active(_) | ConnectionSlot::Closed => {
 						ActivationStep::Unsubscribe(subscription)
 					}
-					ConnectionSlot::Closed => ActivationStep::Unsubscribe(subscription),
 				}
 			};
 
 			match step {
 				ActivationStep::Done => return,
 				ActivationStep::AttachPending(mut sub, teardowns) => {
-					let mut guard = AttachPendingGuard {
-						handle: &self.handle,
-						armed: true,
-					};
 					for teardown in teardowns {
 						sub.add_teardown(teardown);
 					}
-					guard.armed = false;
 					subscription = sub;
 				}
 				ActivationStep::ExecuteTeardowns(teardowns) => {

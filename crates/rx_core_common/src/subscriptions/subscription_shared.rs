@@ -228,11 +228,6 @@ impl SubscriptionLike for SharedSubscription {
 
 impl TeardownCollection for SharedSubscription {
 	fn add_teardown(&mut self, teardown: Teardown) {
-		if self.is_closed() {
-			teardown.execute();
-			return;
-		}
-
 		match self.subscription.try_lock() {
 			Ok(mut subscription) => {
 				Self::apply_notification_queue(self.deferred_state.clone(), &mut subscription);

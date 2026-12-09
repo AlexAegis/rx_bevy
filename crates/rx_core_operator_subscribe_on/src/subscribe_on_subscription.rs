@@ -23,7 +23,7 @@ where
 	upstream_subscription: SharedSubscription,
 	source: Arc<Mutex<Source>>,
 	delay: Duration,
-	scheduled_at: Option<Duration>,
+	scheduled_at: Duration,
 	_scheduler: PhantomInvariant<S>,
 }
 
@@ -55,7 +55,7 @@ where
 	S: 'static + Scheduler + Send + Sync,
 {
 	fn on_scheduled_hook(&mut self, tick_input: Self::Tick) {
-		self.scheduled_at = Some(tick_input.now());
+		self.scheduled_at = tick_input.now();
 	}
 
 	fn tick(
@@ -67,8 +67,7 @@ where
 			return WorkResult::Done;
 		}
 
-		let scheduled_at = *self.scheduled_at.get_or_insert_with(|| tick.now());
-		if tick.now().saturating_sub(scheduled_at) < self.delay {
+		if tick.now().saturating_sub(self.scheduled_at) < self.delay {
 			return WorkResult::Pending;
 		}
 
@@ -130,7 +129,7 @@ where
 					upstream_subscription: upstream_subscription.clone(),
 					source,
 					delay,
-					scheduled_at: None,
+					scheduled_at: Duration::ZERO,
 					_scheduler: PhantomData,
 				},
 				cancellation_id,

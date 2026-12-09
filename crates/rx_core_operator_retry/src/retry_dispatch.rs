@@ -100,12 +100,7 @@ where
 {
 	fn drop(&mut self) {
 		for mut op in self.pending.drain(..) {
-			if !op.destination.is_closed() {
-				op.destination.unsubscribe();
-			}
-			if !op.context.outer_subscription.is_closed() {
-				op.context.outer_subscription.unsubscribe();
-			}
+			op.context.outer_subscription.unsubscribe();
 		}
 	}
 }
@@ -167,12 +162,7 @@ fn execute_attempts<Source, Destination>(
 		}
 
 		if shared_destination.is_closed() || context.outer_subscription.is_closed() {
-			if !shared_destination.is_closed() {
-				shared_destination.unsubscribe();
-			}
-			if !context.outer_subscription.is_closed() {
-				context.outer_subscription.unsubscribe();
-			}
+			context.outer_subscription.unsubscribe();
 			break;
 		}
 

@@ -40,9 +40,7 @@ where
 	fn drop(&mut self) {
 		for mut handle in self.handles.drain(..) {
 			self.connection.lock_ignore_poison().clear_if_same(&handle);
-			if !handle.is_closed() {
-				handle.unsubscribe();
-			}
+			handle.unsubscribe();
 		}
 	}
 }

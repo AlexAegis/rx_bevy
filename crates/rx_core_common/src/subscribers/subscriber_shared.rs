@@ -294,11 +294,6 @@ where
 	Destination: Subscriber + UpgradeableObserver + Send + Sync,
 {
 	fn add_teardown(&mut self, teardown: Teardown) {
-		if self.is_closed_internal() {
-			teardown.execute();
-			return;
-		}
-
 		match self.shared_destination.try_lock() {
 			Ok(mut subscriber) => {
 				Self::apply_notification_queue(self.deferred_state.clone(), &mut subscriber);

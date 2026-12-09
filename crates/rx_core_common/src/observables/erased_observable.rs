@@ -73,9 +73,7 @@ where
 			if !item.destination.is_closed() {
 				item.destination.unsubscribe();
 			}
-			if !item.subscription.is_closed() {
-				item.subscription.unsubscribe();
-			}
+			item.subscription.unsubscribe();
 		}
 	}
 }
@@ -205,20 +203,14 @@ where
 				if !pending_destination.is_closed() {
 					pending_destination.unsubscribe();
 				}
-				if !pending_subscription.is_closed() {
-					pending_subscription.unsubscribe();
-				}
+				pending_subscription.unsubscribe();
 				continue;
 			}
 
 			let mut inner_subscription = (subscribe)(pending_destination);
 			if inner_subscription.is_closed() || pending_subscription.is_closed() {
-				if !inner_subscription.is_closed() {
-					inner_subscription.unsubscribe();
-				}
-				if !pending_subscription.is_closed() {
-					pending_subscription.unsubscribe();
-				}
+				inner_subscription.unsubscribe();
+				pending_subscription.unsubscribe();
 			} else {
 				pending_subscription.add(inner_subscription);
 			}
