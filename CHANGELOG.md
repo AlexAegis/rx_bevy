@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## `rx_bevy` - [0.5.2](https://github.com/AlexAegis/rx_bevy/compare/v0.5.1...v0.5.2) - 2026-12-09
+
+### Fixed
+- *(rx_bevy_common)* protect pending subscribe retries from premature cleanup
+- *(rx_bevy)* fix resource and entity event subscription edge cases
+- *(rx_bevy)* guard missing resources, satellite removal and re-entrant unsubscribe
+- *(rx_bevy_common)* handle observable and subject component replacement and satellite lifecycle
+
+### Other
+- cover multicast, retry, throttle, connectable and bevy edge cases
+- cover reentrancy, throttle, retry and subscribe edge cases
+- *(rx_bevy)* cover observable outputs restoration and same-tick unsubscribe
+- align mislabeled test names with tested behaviors
+- fix book links, macro docs, examples and crate readmes
+
+## `rx_core` - [0.3.1](https://github.com/AlexAegis/rx_bevy/compare/core-v0.3.0...core-v0.3.1) - 2026-12-09
+
+### Changed
+- *(rx_core_operator_composite)* eliminate redundant CompositeSubscriber wrapper
+
+### Fixed
+- *(rx_core_operator_throttle_time)* check destination before state lock
+- *(rx_core_operator_retry)* fix retry count, final error forwarding, outer close and re-entrancy
+- *(rx_core_common)* release locks across re-entrant subscribe, teardown and connectable calls
+- *(rx_core_operator_throttle_time)* anchor window deadline on schedule and release lock before emission
+- *(rx_core_operator_observe_on)* consolidate state and cancel scheduled work on error
+- *(rx_core_subject_publish)* prune closed subscribers and drop locks before terminal replay
+- *(rx_core_subscriber_higher_order_concurrent)* guard slab ABA tokens and drain queued inners
+- *(rx_core)* fix scheduled operator leaks, time deltas and error races
+- *(rx_core)* fix operator teardown, reusable tap forwarding, closed guards and wrapper primary categories
+- *(rx_core)* fix higher-order subscriber state tracking and dual-source combinator early close
+- *(rx_core_scheduler_ticking)* evict cancellation map keys, drain mid-tick cancels and skip repeating work in O(1)
+- *(rx_core)* guard synchronous complete calls after next across observables and operators
+- *(rx_core_notification_store)* fix notification queue state transitions and zip completion hang
+
+### Other
+- cover multicast, retry, throttle, connectable and bevy edge cases
+- cover reentrancy, throttle, retry and subscribe edge cases
+- *(rx_core)* cover composite delegation, iterator panic and reentrant completion cleanup
+- *(rx_core)* cover operator, observable and scheduler edge cases
+- align mislabeled test names with tested behaviors
+- *(rx_core)* sort operator features and dependencies alphabetically
+- fix book links, macro docs, examples and crate readmes
+- format with rustfmt 1.11
+
 ## `rx_bevy` - [0.5.1](https://github.com/AlexAegis/rx_bevy/compare/v0.5.0...v0.5.1) - 2026-10-14
 
 ### Fixed
