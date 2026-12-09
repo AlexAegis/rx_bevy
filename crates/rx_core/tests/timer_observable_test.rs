@@ -106,6 +106,38 @@ fn should_execute_teardowns_when_unsubscribed() {
 	assert!(subscription.is_closed(), "the subscription was not closed");
 }
 
+#[test]
+fn should_not_emit_unsubscribe_after_complete_when_finalize_unsubscribes_subscription() {
+	let mut executor = MockExecutor::default();
+	let scheduler = executor.get_scheduler_handle();
+
+	let destination = MockObserver::default();
+	let notification_collector = destination.get_notification_collector();
+
+	let mut shared_sub = SharedSubscription::default();
+	let mut shared_sub_for_finalize = shared_sub.clone();
+	let sub = timer(Duration::from_millis(50), scheduler)
+		.finalize(move || {
+			shared_sub_for_finalize.unsubscribe();
+		})
+		.subscribe(destination);
+	shared_sub.add(sub);
+
+	executor.tick(Duration::from_millis(50));
+
+	assert!(shared_sub.is_closed());
+	assert!(executor.is_empty());
+	notification_collector.lock().assert_notifications(
+		"timer reentrant finalize unsubscribe",
+		0,
+		[
+			SubscriberNotification::Next(()),
+			SubscriberNotification::Complete,
+		],
+		true,
+	);
+}
+
 /// rx_contract_closed_after_error - does not error
 mod contracts {
 	use super::*;

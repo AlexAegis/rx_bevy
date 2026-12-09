@@ -1,5 +1,5 @@
 use std::sync::{
-	Arc,
+	Arc, Mutex,
 	atomic::{AtomicUsize, Ordering},
 };
 
@@ -256,6 +256,40 @@ mod teardown {
 		assert!(
 			subscription.is_closed(),
 			"subscription should be closed after completion"
+		);
+	}
+
+	#[test]
+	fn should_not_emit_unsubscribe_after_fallback_complete_when_teardown_unsubscribes_catch() {
+		let mut destination = MockObserver::<usize, &'static str>::default();
+		let notification_collector = destination.get_notification_collector();
+
+		let mut shared_sub = SharedSubscription::default();
+		let mut shared_sub_for_teardown = shared_sub.clone();
+		destination.add_fn(move || {
+			shared_sub_for_teardown.unsubscribe();
+		});
+
+		let mut fallback = PublishSubject::<usize, &'static str>::default();
+		let fallback_for_catch = fallback.clone();
+		let catch_sub = Arc::new(Mutex::new(CatchSubscriber::new(
+			destination,
+			move |_error: &'static str| fallback_for_catch.clone(),
+		)));
+		let catch_sub_for_teardown = catch_sub.clone();
+		shared_sub.add_fn(move || {
+			catch_sub_for_teardown.lock().unwrap().unsubscribe();
+		});
+
+		catch_sub.lock().unwrap().error("boom");
+		fallback.complete();
+
+		assert!(shared_sub.is_closed());
+		notification_collector.lock().assert_notifications(
+			"catch reentrant teardown unsubscribe on fallback complete",
+			0,
+			[SubscriberNotification::Complete],
+			true,
 		);
 	}
 }

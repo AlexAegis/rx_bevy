@@ -1,4 +1,7 @@
-use std::time::Duration;
+use std::{
+	panic::{AssertUnwindSafe, catch_unwind},
+	time::Duration,
+};
 
 use rx_core::prelude::*;
 use rx_core_testing::prelude::*;
@@ -165,6 +168,63 @@ mod when_emit_at_nth_is_non_zero {
 			0,
 			[
 				SubscriberNotification::Next(1),
+				SubscriberNotification::Complete,
+			],
+			true,
+		);
+	}
+
+	#[test]
+	fn should_complete_and_finish_scheduled_work_after_caught_iterator_panic() {
+		#[derive(Clone, Default)]
+		struct PanicOnThirdNextIterator {
+			step: usize,
+		}
+
+		impl Iterator for PanicOnThirdNextIterator {
+			type Item = i32;
+
+			fn next(&mut self) -> Option<Self::Item> {
+				self.step += 1;
+				match self.step {
+					1 => Some(1),
+					2 => Some(2),
+					3 => panic!("iterator peek failed"),
+					_ => None,
+				}
+			}
+		}
+
+		let mut executor = MockExecutor::default();
+		let scheduler = executor.get_scheduler_handle();
+		let destination = MockObserver::<i32>::default();
+		let notification_collector = destination.get_notification_collector();
+
+		let mut source = PanicOnThirdNextIterator::default().into_observable_on_every_nth_tick(
+			OnTickObservableOptions {
+				emit_at_every_nth_tick: 1,
+				start_on_subscribe: true,
+			},
+			scheduler,
+		);
+		let subscription = source.subscribe(destination);
+
+		let panic_result = mute_panic(|| {
+			catch_unwind(AssertUnwindSafe(|| {
+				executor.tick(Duration::from_millis(1));
+			}))
+		});
+		assert!(panic_result.is_err());
+
+		executor.tick(Duration::from_millis(1));
+		assert!(executor.is_empty());
+		assert!(subscription.is_closed());
+		notification_collector.lock().assert_notifications(
+			"iterator_on_tick caught iterator panic",
+			0,
+			[
+				SubscriberNotification::Next(1),
+				SubscriberNotification::Next(2),
 				SubscriberNotification::Complete,
 			],
 			true,

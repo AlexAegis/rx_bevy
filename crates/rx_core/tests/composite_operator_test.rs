@@ -109,6 +109,72 @@ fn should_create_a_new_operator_from_two_and_complete() {
 	);
 }
 
+#[test]
+#[expect(deprecated)]
+fn should_delegate_signals_through_deprecated_composite_subscriber() {
+	let complete_dest = MockObserver::<String, &'static str>::default();
+	let complete_collector = complete_dest.get_notification_collector();
+	let complete_inner = MapOperator::new(|i: usize| i * 2)
+		.compose_with(MapOperator::new(|i| format!("{i}")))
+		.operator_subscribe(complete_dest);
+	let mut complete_sub = rx_core_operator_composite::CompositeSubscriber::<
+		_,
+		MockObserver<String, &'static str>,
+	>::new(complete_inner);
+	let tracked = complete_sub.add_tracked_teardown("composite subscriber");
+
+	complete_sub.next(3);
+	assert!(!complete_sub.is_closed());
+	complete_sub.complete();
+	assert!(complete_sub.is_closed());
+	tracked.assert_was_torn_down();
+	complete_collector.lock().assert_notifications(
+		"composite subscriber complete",
+		0,
+		[
+			SubscriberNotification::Next("6".to_string()),
+			SubscriberNotification::Complete,
+		],
+		true,
+	);
+
+	let error_dest = MockObserver::<String, &'static str>::default();
+	let error_collector = error_dest.get_notification_collector();
+	let error_inner = MapOperator::new(|i: usize| i * 2)
+		.compose_with(MapOperator::new(|i| format!("{i}")))
+		.operator_subscribe(error_dest);
+	let mut error_sub = rx_core_operator_composite::CompositeSubscriber::<
+		_,
+		MockObserver<String, &'static str>,
+	>::new(error_inner);
+	error_sub.error("boom");
+	assert!(error_sub.is_closed());
+	error_collector.lock().assert_notifications(
+		"composite subscriber error",
+		0,
+		[SubscriberNotification::Error("boom")],
+		true,
+	);
+
+	let unsub_dest = MockObserver::<String, &'static str>::default();
+	let unsub_collector = unsub_dest.get_notification_collector();
+	let unsub_inner = MapOperator::new(|i: usize| i * 2)
+		.compose_with(MapOperator::new(|i| format!("{i}")))
+		.operator_subscribe(unsub_dest);
+	let mut unsub_sub = rx_core_operator_composite::CompositeSubscriber::<
+		_,
+		MockObserver<String, &'static str>,
+	>::new(unsub_inner);
+	unsub_sub.unsubscribe();
+	assert!(unsub_sub.is_closed());
+	unsub_collector.lock().assert_notifications(
+		"composite subscriber unsubscribe",
+		0,
+		[SubscriberNotification::Unsubscribe],
+		true,
+	);
+}
+
 mod contracts {
 	use super::*;
 
