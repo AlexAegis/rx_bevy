@@ -134,8 +134,12 @@ where
 			for notification in notifications.into_iter() {
 				let is_closing = notification.is_closing();
 
-				// Other notifications can be safely dropped when already closed
-				if !state.lock_clear_poison().is_closed_ignoring_deferred() {
+				let should_apply = match &notification {
+					SubscriberNotification::Unsubscribe => !subscriber.is_closed(),
+					_ => !state.lock_clear_poison().is_closed_ignoring_deferred(),
+				};
+
+				if should_apply {
 					subscriber.push(notification);
 				}
 

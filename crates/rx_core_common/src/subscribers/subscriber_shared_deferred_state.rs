@@ -50,12 +50,10 @@ where
 	In: Signal,
 	InError: Signal,
 {
+	/// Unsubscribes are never dropped, because a terminal signal can leave the
+	/// destination open.
 	pub(crate) fn defer_notification(&mut self, notification: SubscriberNotification<In, InError>) {
-		// The first unsubscribe notification must be let through
-		let is_first_unsubscribe = matches!(notification, SubscriberNotification::Unsubscribe)
-			&& !self.observed_unsubscribe;
-
-		if *self.closed_flag && !is_first_unsubscribe {
+		if *self.closed_flag && !matches!(notification, SubscriberNotification::Unsubscribe) {
 			return;
 		}
 
@@ -129,5 +127,29 @@ where
 			deferred_notifications_queue: Vec::default(),
 			deferred_teardowns: Vec::default(),
 		}
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::SubscriberNotification;
+
+	use super::SubscriberDeferredState;
+
+	#[test]
+	fn should_drop_all_but_unsubscribes_when_closed() {
+		let mut deferred_state = SubscriberDeferredState::<usize, &'static str>::default();
+		deferred_state.closed_flag.close();
+
+		deferred_state.defer_notification(SubscriberNotification::Next(1));
+		deferred_state.defer_notification(SubscriberNotification::Error("error"));
+		deferred_state.defer_notification(SubscriberNotification::Complete);
+		assert!(!deferred_state.is_dirty());
+
+		deferred_state.defer_notification(SubscriberNotification::Unsubscribe);
+		assert_eq!(
+			deferred_state.take_notification_queue(),
+			[SubscriberNotification::Unsubscribe]
+		);
 	}
 }
