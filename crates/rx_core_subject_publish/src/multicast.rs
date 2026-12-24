@@ -167,24 +167,15 @@ where
 					}
 				}
 
-				let is_complete = matches!(&notification, MulticastNotification::Complete);
+				let is_closing = notification.is_closing();
 
-				let is_error = matches!(&notification, MulticastNotification::Error(_));
-
-				let is_terminal = is_complete || is_error;
-
-				let is_unsubscribe = matches!(&notification, MulticastNotification::Unsubscribe);
-
-				// Other notifications can be safely dropped when already closed
-				if !state.lock_clear_poison().is_closed_ignoring_deferred() {
+				if notification.is_unsubscribing()
+					|| !state.lock_clear_poison().is_closed_ignoring_deferred()
+				{
 					subscribers.apply(notification);
 				}
 
-				if is_terminal {
-					subscribers.apply(MulticastNotification::Unsubscribe);
-				}
-
-				if is_unsubscribe || is_terminal {
+				if is_closing {
 					state.lock_ignore_poison().closed_flag.close();
 				}
 			}
@@ -307,12 +298,10 @@ where
 	In: Signal + Clone,
 	InError: Signal + Clone,
 {
+	/// Unsubscribes are never dropped, because a terminal signal can leave
+	/// subscribers open.
 	pub(crate) fn defer_notification(&mut self, notification: MulticastNotification<In, InError>) {
-		// The first unsubscribe notification must be let through
-		let is_first_unsubscribe = matches!(notification, MulticastNotification::Unsubscribe)
-			&& !self.observed_state.is_unsubscribed();
-
-		if *self.closed_flag && !is_first_unsubscribe {
+		if *self.closed_flag && !notification.is_unsubscribing() {
 			if let MulticastNotification::Add(_id, mut subscriber) = notification
 				&& !subscriber.is_closed()
 			{
@@ -440,66 +429,43 @@ mod test {
 		assert!(shared_destination.is_closed());
 	}
 
-	#[test]
-	fn should_unsubscribe_subscribers_when_a_deferred_terminal_complete_signal_is_applied() {
-		let multicast_state =
-			Arc::new(Mutex::new(MulticastDeferredState::<usize, Never>::default()));
-
-		let subscriber_id_generator =
-			Arc::new(Mutex::new(MulticastSubscriberIdGenerator::default()));
-
-		let mut shared_subscribers =
-			SharedSubscribers::new(multicast_state.clone(), subscriber_id_generator);
-		let shared_destination = Arc::new(Mutex::new(MockObserver::<usize, Never>::default()));
-		shared_subscribers
-			.try_add_subscriber(shared_destination.clone())
-			.expect("to be successful");
-
-		assert!(!shared_destination.is_closed());
-
-		multicast_state
-			.lock_ignore_poison()
-			.defer_notification(MulticastNotification::Complete);
-
-		assert!(!shared_destination.is_closed());
-
-		SharedSubscribers::apply_notification_queue(
-			multicast_state,
-			&mut shared_subscribers.subscribers.lock_ignore_poison(),
+	fn assert_closes_when_applied(notification: MulticastNotification<usize, &'static str>) {
+		let multicast_state = Arc::new(Mutex::new(MulticastDeferredState::default()));
+		let mut shared_subscribers = SharedSubscribers::new(
+			multicast_state.clone(),
+			Arc::new(Mutex::new(MulticastSubscriberIdGenerator::default())),
 		);
-		assert!(shared_destination.is_closed());
-	}
-
-	#[test]
-	fn should_unsubscribe_subscribers_when_a_deferred_terminal_error_signal_is_applied() {
-		let multicast_state = Arc::new(Mutex::new(
-			MulticastDeferredState::<usize, &'static str>::default(),
-		));
-
-		let subscriber_id_generator =
-			Arc::new(Mutex::new(MulticastSubscriberIdGenerator::default()));
-
-		let mut shared_subscribers =
-			SharedSubscribers::new(multicast_state.clone(), subscriber_id_generator);
-
 		let shared_destination =
 			Arc::new(Mutex::new(MockObserver::<usize, &'static str>::default()));
 		shared_subscribers
 			.try_add_subscriber(shared_destination.clone())
 			.expect("to be successful");
 
-		assert!(!shared_destination.is_closed());
-
 		multicast_state
 			.lock_ignore_poison()
-			.defer_notification(MulticastNotification::Error("error"));
-
+			.defer_notification(notification);
 		assert!(!shared_destination.is_closed());
 
 		SharedSubscribers::apply_notification_queue(
-			multicast_state,
+			multicast_state.clone(),
 			&mut shared_subscribers.subscribers.lock_ignore_poison(),
 		);
 		assert!(shared_destination.is_closed());
+		assert!(*multicast_state.lock_ignore_poison().closed_flag);
+	}
+
+	#[test]
+	fn should_close_when_a_deferred_complete_signal_is_applied() {
+		assert_closes_when_applied(MulticastNotification::Complete);
+	}
+
+	#[test]
+	fn should_close_when_a_deferred_error_signal_is_applied() {
+		assert_closes_when_applied(MulticastNotification::Error("error"));
+	}
+
+	#[test]
+	fn should_close_when_a_deferred_unsubscribe_is_applied() {
+		assert_closes_when_applied(MulticastNotification::Unsubscribe);
 	}
 }

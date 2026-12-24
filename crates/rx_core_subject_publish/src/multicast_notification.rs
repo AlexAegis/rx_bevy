@@ -24,3 +24,18 @@ where
 		Arc<Mutex<dyn Subscriber<In = In, InError = InError>>>,
 	),
 }
+
+impl<In, InError> MulticastNotification<In, InError>
+where
+	In: Signal,
+	InError: Signal,
+{
+	/// Closes the multicast itself.
+	pub(crate) fn is_closing(&self) -> bool {
+		matches!(self, Self::Error(_) | Self::Complete | Self::Unsubscribe)
+	}
+
+	pub(crate) fn is_unsubscribing(&self) -> bool {
+		matches!(self, Self::Unsubscribe | Self::UnsubscribeById(_))
+	}
+}
