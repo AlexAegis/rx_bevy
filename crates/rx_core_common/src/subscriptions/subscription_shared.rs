@@ -28,14 +28,6 @@ struct SubscriptionDeferredState {
 
 impl SubscriptionDeferredState {
 	pub(crate) fn defer_notification(&mut self, notification: SubscriptionNotification) {
-		// The first unsubscribe notification must be let through
-		let is_first_unsubscribe = matches!(notification, SubscriptionNotification::Unsubscribe)
-			&& !self.observed_unsubscribe;
-
-		if *self.closed_flag && !is_first_unsubscribe {
-			return;
-		}
-
 		self.deferred_notifications_queue.push(notification);
 	}
 
@@ -160,20 +152,9 @@ impl SharedSubscription {
 				}
 			}
 
-			// Each closedness check acquires a fresh lock for up-to-date
-			// information and immediately releases it to allow applied
-			// notifications to acquire it again
-			for notification in notifications.into_iter() {
-				let is_unsubscribe = matches!(&notification, SubscriptionNotification::Unsubscribe);
-
-				// Other notifications can be safely dropped when already closed
-				if !state.lock_clear_poison().is_closed_ignoring_deferred() {
-					subscriber.push(notification);
-				}
-
-				if is_unsubscribe {
-					state.lock_ignore_poison().closed_flag.close();
-				}
+			for notification in notifications {
+				subscriber.push(notification);
+				state.lock_ignore_poison().closed_flag.close();
 			}
 		}
 	}
