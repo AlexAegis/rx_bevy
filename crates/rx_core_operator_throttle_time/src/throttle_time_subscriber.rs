@@ -16,7 +16,7 @@ use crate::ThrottleTimeOptions;
 
 enum ThrottleWindowState {
 	Idle,
-	Active { deadline: Option<Duration> },
+	Active { deadline: Duration },
 	Cooldown,
 }
 
@@ -28,6 +28,12 @@ struct ThrottleTimeState<In> {
 }
 
 impl<In> ThrottleTimeState<In> {
+	fn open_window(&mut self, duration: Duration) {
+		self.window = ThrottleWindowState::Active {
+			deadline: self.last_tick_time.saturating_add(duration),
+		};
+	}
+
 	fn clear_throttle(&mut self) {
 		self.window = ThrottleWindowState::Idle;
 		self.last_value = None;
@@ -71,13 +77,10 @@ where
 	S: 'static + Scheduler + Send + Sync,
 {
 	fn on_scheduled_hook(&mut self, tick_input: Self::Tick) {
-		let now = tick_input.now();
 		let mut state = self.state.lock_ignore_poison();
-		state.last_tick_time = now;
-		if let ThrottleWindowState::Active { deadline: None } = state.window {
-			state.window = ThrottleWindowState::Active {
-				deadline: Some(now.saturating_add(self.options.duration)),
-			};
+		state.last_tick_time = tick_input.now();
+		if matches!(state.window, ThrottleWindowState::Active { .. }) {
+			state.open_window(self.options.duration);
 		}
 	}
 
@@ -103,14 +106,6 @@ where
 					)
 				}
 				ThrottleWindowState::Active { deadline } => {
-					let deadline = deadline.unwrap_or_else(|| {
-						let anchored = now.saturating_add(self.options.duration);
-						state.window = ThrottleWindowState::Active {
-							deadline: Some(anchored),
-						};
-						anchored
-					});
-
 					if now < deadline {
 						return WorkResult::Pending;
 					}
@@ -247,7 +242,7 @@ where
 			}
 			match state.window {
 				ThrottleWindowState::Idle => {
-					state.window = ThrottleWindowState::Active { deadline: None };
+					state.open_window(self.options.duration);
 					let leading_value = if self.options.output_behavior.emits_leading() {
 						Some(next)
 					} else {
@@ -263,9 +258,7 @@ where
 					(false, None)
 				}
 				ThrottleWindowState::Cooldown => {
-					state.window = ThrottleWindowState::Active {
-						deadline: Some(state.last_tick_time.saturating_add(self.options.duration)),
-					};
+					state.open_window(self.options.duration);
 					state.last_value = Some(next);
 					(false, None)
 				}

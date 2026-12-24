@@ -15,22 +15,22 @@ type BoxedWork =
 	Box<dyn ScheduledWork<Tick = Tick, WorkContextProvider = MockContextProvider> + Send + Sync>;
 
 #[derive(Default)]
-struct ManualNoHookScheduler {
+struct IgnoreCancelScheduler {
 	cancellation_ids: WorkCancellationIdGenerator,
 	invoke_ids: WorkInvokeIdGenerator,
 	pending: Vec<(WorkCancellationId, BoxedWork)>,
 	now: Duration,
 }
 
-impl WithWorkInputOutput for ManualNoHookScheduler {
+impl WithWorkInputOutput for IgnoreCancelScheduler {
 	type Tick = Tick;
 }
 
-impl WithWorkContextProvider for ManualNoHookScheduler {
+impl WithWorkContextProvider for IgnoreCancelScheduler {
 	type WorkContextProvider = MockContextProvider;
 }
 
-impl Scheduler for ManualNoHookScheduler {
+impl Scheduler for IgnoreCancelScheduler {
 	type DelayedWorkFactory =
 		<TickingScheduler<MockContextProvider> as Scheduler>::DelayedWorkFactory;
 	type RepeatedWorkFactory =
@@ -42,13 +42,14 @@ impl Scheduler for ManualNoHookScheduler {
 	type InvokedWorkFactory =
 		<TickingScheduler<MockContextProvider> as Scheduler>::InvokedWorkFactory;
 
-	fn schedule_work<W>(&mut self, work: W, cancellation_id: WorkCancellationId)
+	fn schedule_work<W>(&mut self, mut work: W, cancellation_id: WorkCancellationId)
 	where
 		W: 'static
 			+ ScheduledWork<Tick = Self::Tick, WorkContextProvider = Self::WorkContextProvider>
 			+ Send
 			+ Sync,
 	{
+		work.on_scheduled_hook(Tick::new(self.now));
 		self.pending.push((cancellation_id, Box::new(work)));
 	}
 
@@ -76,7 +77,10 @@ impl Scheduler for ManualNoHookScheduler {
 	}
 }
 
-fn tick_no_hook_scheduler(scheduler: &SchedulerHandle<ManualNoHookScheduler>, delta: Duration) {
+fn tick_ignore_cancel_scheduler(
+	scheduler: &SchedulerHandle<IgnoreCancelScheduler>,
+	delta: Duration,
+) {
 	let (now, items) = {
 		let mut guard = scheduler.lock();
 		guard.now = guard.now.saturating_add(delta);
@@ -250,61 +254,28 @@ fn should_cancel_scheduled_work_when_leading_emission_closes_downstream() {
 }
 
 #[test]
-fn should_anchor_deadline_on_first_tick_without_on_scheduled_hook_and_stop_when_idle() {
-	let scheduler = SchedulerHandle::new(ManualNoHookScheduler::default());
-	let mut source = PublishSubject::<usize, &'static str>::default();
+fn should_finish_cancelled_work_that_is_still_ticked() {
+	let scheduler = SchedulerHandle::new(IgnoreCancelScheduler::default());
 	let destination = MockObserver::<usize, &'static str>::default();
 	let notifications = destination.get_notification_collector();
-
-	let mut subscription = source
-		.clone()
-		.throttle_time(
-			ThrottleTimeOptions::new(Duration::from_millis(100))
-				.with_output(ThrottleOutputBehavior::TrailingOnly),
-			scheduler.clone(),
-		)
-		.subscribe(destination);
-
-	source.next(1);
-	tick_no_hook_scheduler(&scheduler, Duration::from_millis(50));
-	notifications
-		.lock()
-		.assert_is_empty("first tick anchors deadline to 150ms");
-
-	tick_no_hook_scheduler(&scheduler, Duration::from_millis(50));
-	notifications
-		.lock()
-		.assert_is_empty("100ms is still before 150ms deadline");
-
-	tick_no_hook_scheduler(&scheduler, Duration::from_millis(50));
-	notifications.lock().assert_notifications(
-		"throttle_time anchored without hook",
-		0,
-		[SubscriberNotification::Next(1)],
-		true,
-	);
-
-	subscription.unsubscribe();
-	assert!(subscription.is_closed());
-
-	let idle_scheduler = SchedulerHandle::new(ManualNoHookScheduler::default());
-	let idle_dest = MockObserver::<usize, &'static str>::default();
-	let idle_notifications = idle_dest.get_notification_collector();
-	let mut idle_source = PublishSubject::<usize, &'static str>::default();
-	let _idle_sub = idle_source
+	let mut source = PublishSubject::<usize, &'static str>::default();
+	let _subscription = source
 		.clone()
 		.throttle_time(
 			ThrottleTimeOptions::new(Duration::from_millis(100))
 				.with_output(ThrottleOutputBehavior::LeadingOnly),
-			idle_scheduler.clone(),
+			scheduler.clone(),
 		)
-		.subscribe(idle_dest);
+		.subscribe(destination);
 
-	idle_source.next(7);
-	idle_source.complete();
-	tick_no_hook_scheduler(&idle_scheduler, Duration::from_millis(10));
-	assert!(idle_scheduler.lock().pending.is_empty());
-	idle_notifications.lock().assert_notifications(
+	source.next(7);
+	source.complete();
+	assert_eq!(scheduler.lock().pending.len(), 1);
+
+	tick_ignore_cancel_scheduler(&scheduler, Duration::from_millis(10));
+
+	assert!(scheduler.lock().pending.is_empty());
+	notifications.lock().assert_notifications(
 		"throttle_time idle tick cleanup",
 		0,
 		[
