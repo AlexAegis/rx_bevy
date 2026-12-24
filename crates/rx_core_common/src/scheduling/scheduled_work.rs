@@ -9,8 +9,7 @@ pub trait ScheduledWork: WithWorkInputOutput + WithWorkContextProvider {
 		context: &mut <Self::WorkContextProvider as WorkContextProvider>::Item<'_>,
 	) -> WorkResult;
 
-	/// This hook is called once when the work enters the executor during the
-	/// first tick after being scheduled.
+	/// Called once when the work is scheduled, with the current tick.
 	fn on_scheduled_hook(&mut self, tick_input: Self::Tick);
 }
 

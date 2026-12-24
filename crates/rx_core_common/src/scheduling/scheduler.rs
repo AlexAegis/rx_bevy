@@ -18,6 +18,9 @@ pub trait Scheduler: WithWorkInputOutput + WithWorkContextProvider + Send + Sync
 	type ImmediateWorkFactory: ImmediateTaskFactory<Self::Tick, Self::WorkContextProvider>;
 	type InvokedWorkFactory: InvokedTaskFactory<Self::Tick, Self::WorkContextProvider>;
 
+	/// Implementations must call
+	/// [on_scheduled_hook][ScheduledWork::on_scheduled_hook] with the current
+	/// tick.
 	fn schedule_work<W>(&mut self, work: W, cancellation_id: WorkCancellationId)
 	where
 		W: 'static
@@ -25,6 +28,9 @@ pub trait Scheduler: WithWorkInputOutput + WithWorkContextProvider + Send + Sync
 			+ Send
 			+ Sync;
 
+	/// Implementations must call
+	/// [on_scheduled_hook][ScheduledWork::on_scheduled_hook] with the current
+	/// tick, and not again when the work is invoked.
 	fn schedule_invoked_work<W>(&mut self, work: W, invoke_id: WorkInvokeId)
 	where
 		W: 'static
